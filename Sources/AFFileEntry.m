@@ -26,7 +26,9 @@
     [path release];
     [name release];
     [modificationDate release];
+    [baseIcon release];
     [icon release];
+    [largeIcon release];
     [kind release];
     [super dealloc];
 }
@@ -55,7 +57,7 @@ static BOOL AFExtensionIsPackage(NSString *extension)
             @"app", @"bundle", @"framework", @"plugin", @"kext", @"pkg", @"mpkg",
             @"rtfd", @"prefpane", @"qlgenerator", @"mdimporter", @"saver", @"wdgt",
             @"xcodeproj", @"pbproj", @"key", @"pages", @"numbers", @"band",
-            @"photoslibrary", @"fcpbundle", @"sparsebundle", @"lproj", nil];
+            @"photoslibrary", @"fcpbundle", @"sparsebundle", nil];
     }
     return [packages containsObject:[extension lowercaseString]];
 }
@@ -77,9 +79,9 @@ static BOOL AFExtensionIsPackage(NSString *extension)
     return !isPackage;
 }
 
-- (NSImage *)icon
+- (NSImage *)baseIcon
 {
-    if (icon == nil) {
+    if (baseIcon == nil) {
         NSWorkspace *ws = [NSWorkspace sharedWorkspace];
         NSImage *image;
         if (onNetworkVolume) {
@@ -87,16 +89,36 @@ static BOOL AFExtensionIsPackage(NSString *extension)
             // 拡張子から決まる汎用アイコンで代用する
             if ([self isFolder]) {
                 image = [ws iconForFileType:NSFileTypeForHFSTypeCode('fldr')];
+            } else if ([[[path pathExtension] lowercaseString] isEqualToString:@"app"]) {
+                // 拡張子 "app" からは汎用アイコンが取れないので、アプリケーションの種類コードで
+                image = [ws iconForFileType:NSFileTypeForHFSTypeCode('APPL')];
             } else {
                 image = [ws iconForFileType:[path pathExtension]];
             }
         } else {
             image = [ws iconForFile:path];
         }
-        icon = [image copy];
+        baseIcon = [image retain];
+    }
+    return baseIcon;
+}
+
+- (NSImage *)icon
+{
+    if (icon == nil) {
+        icon = [[self baseIcon] copy];
         [icon setSize:NSMakeSize(16, 16)];
     }
     return icon;
+}
+
+- (NSImage *)largeIcon
+{
+    if (largeIcon == nil) {
+        largeIcon = [[self baseIcon] copy];
+        [largeIcon setSize:NSMakeSize(64, 64)];
+    }
+    return largeIcon;
 }
 
 - (NSString *)kind

@@ -18,7 +18,9 @@
     BOOL packageChecked;
 
     // 表示時に遅れて埋める値
-    NSImage *icon;
+    NSImage *baseIcon;      // 取得したままのアイコン（いろいろな大きさの画像を含む）
+    NSImage *icon;          // 16px（リスト・カラム表示）
+    NSImage *largeIcon;     // 64px（アイコン表示）
     NSString *kind;
 }
 
@@ -38,6 +40,7 @@
 
 // メインスレッド専用。初回だけ取得してキャッシュする
 - (NSImage *)icon;
+- (NSImage *)largeIcon;
 - (NSString *)kind;
 
 // 名前の並べ替え（Finderと同じく大文字小文字を区別せず、数字は数値として比べる）

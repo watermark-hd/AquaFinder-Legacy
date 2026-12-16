@@ -5,6 +5,7 @@
 
 @class AFSidebarController;
 @class AFColumnViewController;
+@class AFIconView;
 
 // 表示モード（ツールバーのボタンの並びと、表示メニューの ⌘1〜⌘3 の順）
 enum {
@@ -35,6 +36,8 @@ enum {
     int viewMode;
     NSView *contentContainer;               // 右側。表示モードごとに中身を入れ替える
     NSScrollView *listScrollView;
+    NSScrollView *iconScrollView;
+    AFIconView *iconView;
     AFColumnViewController *columnView;     // カラム表示に切り替えたときに作る
 }
 

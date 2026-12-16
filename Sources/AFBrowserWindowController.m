@@ -7,6 +7,7 @@
 #import "AFFormatters.h"
 #import "AFIconTextCell.h"
 #import "AFColumnViewController.h"
+#import "AFIconView.h"
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
 static NSString * const kViewModeItemID = @"AFViewModeItem";
@@ -104,6 +105,8 @@ static const CGFloat kStatusBarHeight = 22.0;
     [viewModeControl release];
     [contentContainer release];
     [listScrollView release];
+    [iconScrollView release];
+    [iconView release];
     [columnView setDelegate:nil];
     [columnView release];
     [super dealloc];
@@ -138,8 +141,6 @@ static const CGFloat kStatusBarHeight = 22.0;
     [viewModeControl setLabel:AFLocalized(@"List") forSegment:AFViewModeList];
     [viewModeControl setLabel:AFLocalized(@"Column") forSegment:AFViewModeColumn];
     [viewModeControl sizeToFit];
-    // アイコン表示はまだ作っていないので押せないようにしておく
-    [viewModeControl setEnabled:NO forSegment:AFViewModeIcon];
     [viewModeControl setTarget:self];
     [viewModeControl setAction:@selector(viewModeClicked:)];
 
@@ -287,6 +288,17 @@ static const CGFloat kStatusBarHeight = 22.0;
     [listScroll setDocumentView:listView];
 
     listScrollView = listScroll;   // init で作った分の参照をそのまま持つ
+
+    // アイコン表示
+    iconScrollView = [[NSScrollView alloc] initWithFrame:[listScroll frame]];
+    [iconScrollView setHasVerticalScroller:YES];
+    [iconScrollView setAutohidesScrollers:YES];
+    [iconScrollView setBorderType:NSNoBorder];
+    [iconScrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    iconView = [[AFIconView alloc] initWithFrame:NSMakeRect(0, 0, [iconScrollView contentSize].width,
+                                                            [iconScrollView contentSize].height)];
+    [iconView setAutoresizingMask:NSViewWidthSizable];
+    [iconScrollView setDocumentView:iconView];
     [contentContainer addSubview:listScrollView];
     [splitView addSubview:contentContainer];
     [content addSubview:splitView];
@@ -372,6 +384,7 @@ static const CGFloat kStatusBarHeight = 22.0;
     entries = [[NSArray alloc] init];
     [listView deselectAll:nil];
     [listView reloadData];
+    [iconView setEntries:entries];
     [self reloadCurrentFolder];
 }
 
@@ -413,6 +426,8 @@ static const CGFloat kStatusBarHeight = 22.0;
         }
     }
     [listView selectRowIndexes:rows byExtendingSelection:NO];
+    [iconView setEntries:entries];
+    [iconView selectEntriesWithPaths:selectedPaths];
 
     if (![listing succeeded]) {
         [statusField setStringValue:AFLocalized(@"The folder can't be opened.")];
@@ -452,7 +467,7 @@ static const CGFloat kStatusBarHeight = 22.0;
 // フォルダの変更監視（kqueue）を入れるまでの簡易的な方法。
 - (void)windowDidBecomeMain:(NSNotification *)note
 {
-    if (currentPath != nil && !loading && viewMode == AFViewModeList) {
+    if (currentPath != nil && !loading && viewMode != AFViewModeColumn) {
         [self reloadCurrentFolder];
     }
 }
@@ -473,10 +488,7 @@ static const CGFloat kStatusBarHeight = 22.0;
 
 - (void)setViewMode:(int)mode
 {
-    if (mode == AFViewModeIcon) {
-        mode = AFViewModeList;   // アイコン表示ができるまではリストで代用
-    }
-    if (mode != AFViewModeList && mode != AFViewModeColumn) {
+    if (mode != AFViewModeIcon && mode != AFViewModeList && mode != AFViewModeColumn) {
         mode = AFViewModeList;
     }
     viewMode = mode;
@@ -484,6 +496,7 @@ static const CGFloat kStatusBarHeight = 22.0;
     [[NSUserDefaults standardUserDefaults] setObject:[NSNumber numberWithInt:mode] forKey:kViewModeDefaultsKey];
 
     NSView *newView;
+    NSView *responder;
     if (mode == AFViewModeColumn) {
         if (columnView == nil) {
             columnView = [[AFColumnViewController alloc] initWithFrame:[contentContainer bounds]];
@@ -492,9 +505,16 @@ static const CGFloat kStatusBarHeight = 22.0;
         [[columnView view] setFrame:[contentContainer bounds]];
         [columnView setRootPath:currentPath];
         newView = [columnView view];
+        responder = newView;
+    } else if (mode == AFViewModeIcon) {
+        [iconScrollView setFrame:[contentContainer bounds]];
+        newView = iconScrollView;
+        responder = iconView;
+        [self reloadCurrentFolder];
     } else {
         [listScrollView setFrame:[contentContainer bounds]];
         newView = listScrollView;
+        responder = listView;
         [self reloadCurrentFolder];
     }
 
@@ -508,7 +528,7 @@ static const CGFloat kStatusBarHeight = 22.0;
     if ([newView superview] != contentContainer) {
         [contentContainer addSubview:newView];
     }
-    [[self window] makeFirstResponder:newView];
+    [[self window] makeFirstResponder:responder];
     [self updateStatus];
 }
 
@@ -570,6 +590,9 @@ static const CGFloat kStatusBarHeight = 22.0;
     if (viewMode == AFViewModeColumn) {
         return [columnView selectedEntries];
     }
+    if (viewMode == AFViewModeIcon) {
+        return [iconView selectedEntries];
+    }
     NSMutableArray *result = [NSMutableArray array];
     NSIndexSet *rows = [listView selectedRowIndexes];
     NSUInteger index = [rows firstIndex];
@@ -613,7 +636,7 @@ static const CGFloat kStatusBarHeight = 22.0;
     if (action == @selector(openSelection:)) return [[self selectedEntries] count] > 0;
     if (action == @selector(selectViewMode:)) {
         [item setState:([item tag] == viewMode ? NSOnState : NSOffState)];
-        return [item tag] != AFViewModeIcon;   // アイコン表示はまだ無い
+        return YES;
     }
     return YES;
 }
