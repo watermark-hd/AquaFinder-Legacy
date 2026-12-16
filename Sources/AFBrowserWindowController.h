@@ -48,7 +48,11 @@ enum {
     BOOL sortAscending;
     AFColumnViewController *columnView;     // カラム表示に切り替えたときに作る
     AFIconLoadRequest *iconRequest; // 本物のアイコンを裏で作っている最中の依頼
-    NSArray *quickLookURLs;         // Quick Look に見せている項目（10.6 以降）
+    NSArray *quickLookURLs;
+    NSString *watchedPath;          // 変化を監視しているフォルダ（kqueue）
+    NSString *displayedPath;        // 今の中身がどのフォルダのものか（読み直しでスクロールを保つ）
+    BOOL currentIsNetwork;
+    NSSlider *iconSizeSlider;       // ステータスバーの右（アイコン表示のときだけ出す）          // 今のフォルダが NAS か（監視できないので、前に来たら読み直す）         // Quick Look に見せている項目（10.6 以降）
 }
 
 - (id)initWithPath:(NSString *)path;
@@ -69,7 +73,8 @@ enum {
 - (IBAction)duplicateSelection:(id)sender;
 - (IBAction)moveSelectionToTrash:(id)sender;
 - (IBAction)getInfo:(id)sender;
-- (IBAction)toggleQuickLook:(id)sender;     // スペースキー・⌘Y
+- (IBAction)toggleQuickLook:(id)sender;
+- (IBAction)applyLabel:(id)sender;          // メニュー項目の tag がラベルの番号     // スペースキー・⌘Y
 - (IBAction)copy:(id)sender;
 - (IBAction)paste:(id)sender;     // メニュー項目の tag が表示モード
 

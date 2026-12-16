@@ -18,6 +18,7 @@
     NSEvent *mouseDownEvent;        // ドラッグを始めるかもしれないクリック
     NSUInteger clickedIndex;        // そのときクリックした項目
     BOOL dragStarted;
+    CGFloat iconSize;               // アイコンの大きさ（ポイント）。スライダーで変える
 }
 
 - (void)setDelegate:(id)aDelegate;
@@ -26,5 +27,7 @@
 - (NSArray *)selectedEntries;
 - (void)selectEntriesWithPaths:(NSSet *)paths;
 - (void)scrollSelectionToVisible;
+- (CGFloat)iconSize;
+- (void)setIconSize:(CGFloat)size;
 
 @end

@@ -13,10 +13,12 @@
 #import "AFInfoPanelController.h"
 #import "AFDragDrop.h"
 #import "AFPreviewPanel.h"
+#import "AFFolderWatcher.h"
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
 static NSString * const kViewModeItemID = @"AFViewModeItem";
 static NSString * const kViewModeDefaultsKey = @"AFViewMode";
+static NSString * const kIconSizeDefaultsKey = @"AFIconSize";
 static const CGFloat kSidebarWidth = 170.0;
 static const CGFloat kStatusBarHeight = 22.0;
 
@@ -72,6 +74,23 @@ static id AFVisibleModernQuickLookPanel(void)
     return [panel isVisible] ? panel : nil;
 }
 
+// 行のラベルの形（左右が丸い）。NSBezierPath の角丸は 10.5 からなので自前で
+static NSBezierPath *AFRowLabelPath(NSRect rect)
+{
+    CGFloat r = rect.size.height / 2;
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path appendBezierPathWithArcWithCenter:NSMakePoint(NSMinX(rect) + r, NSMidY(rect)) radius:r
+                                 startAngle:90 endAngle:270];
+    [path appendBezierPathWithArcWithCenter:NSMakePoint(NSMaxX(rect) - r, NSMidY(rect)) radius:r
+                                 startAngle:270 endAngle:90];
+    [path closePath];
+    return path;
+}
+
+@interface NSObject (AFListLabels)
+- (int)labelForRow:(NSInteger)row;
+@end
+
 // ---------------------------------------------------------------------------
 // ⌘↓ で「開く」ためのリスト表示。メニューの「開く」は ⌘O が使っているので、
 // キー入力を直接見て判定する。
@@ -80,6 +99,20 @@ static id AFVisibleModernQuickLookPanel(void)
 @end
 
 @implementation AFListTableView
+
+// ラベルの色: 選んでいない行の後ろを、ラベルの色の角丸で塗る（Snow Leopard と同じ）
+- (void)drawRow:(NSInteger)row clipRect:(NSRect)clipRect
+{
+    if (![self isRowSelected:row] && [[self dataSource] respondsToSelector:@selector(labelForRow:)]) {
+        NSColor *color = AFLabelColor([(id)[self dataSource] labelForRow:row]);
+        if (color != nil) {
+            NSRect rect = NSInsetRect([self rectOfRow:row], 2, 1);
+            [color set];
+            [AFRowLabelPath(rect) fill];
+        }
+    }
+    [super drawRow:row clipRect:clipRect];
+}
 
 - (void)keyDown:(NSEvent *)event
 {
@@ -178,6 +211,8 @@ static id AFVisibleModernQuickLookPanel(void)
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [pendingSelectPath release];
     [quickLookURLs release];
+    [watchedPath release];
+    [displayedPath release];
     [iconRequest cancel];
     [iconRequest release];
     [iconView setDelegate:nil];
@@ -192,6 +227,7 @@ static id AFVisibleModernQuickLookPanel(void)
     [splitView release];
     [listView release];
     [statusField release];
+    [iconSizeSlider release];
     [navigationControl release];
     [viewModeControl release];
     [contentContainer release];
@@ -296,6 +332,19 @@ static id AFVisibleModernQuickLookPanel(void)
     [[statusField cell] setLineBreakMode:NSLineBreakByTruncatingMiddle];
     [content addSubview:statusField];
 
+    // アイコンのサイズのスライダー（右下。アイコン表示のときだけ出す）
+    iconSizeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(bounds.size.width - 130, 2, 100, 17)];
+    [[iconSizeSlider cell] setControlSize:NSSmallControlSize];
+    [iconSizeSlider setMinValue:32];
+    [iconSizeSlider setMaxValue:128];
+    [iconSizeSlider setContinuous:YES];
+    [iconSizeSlider setTarget:self];
+    [iconSizeSlider setAction:@selector(iconSizeChanged:)];
+    [iconSizeSlider setToolTip:AFLocalized(@"Icon size")];
+    [iconSizeSlider setAutoresizingMask:(NSViewMinXMargin | NSViewMaxYMargin)];
+    [iconSizeSlider setHidden:YES];
+    [content addSubview:iconSizeSlider];
+
     NSRect splitFrame = NSMakeRect(0, kStatusBarHeight, bounds.size.width, bounds.size.height - kStatusBarHeight);
     splitView = [[NSSplitView alloc] initWithFrame:splitFrame];
     [splitView setVertical:YES];
@@ -395,6 +444,13 @@ static id AFVisibleModernQuickLookPanel(void)
                                                             [iconScrollView contentSize].height)];
     [iconView setAutoresizingMask:NSViewWidthSizable];
     [iconView setDelegate:self];
+    // 前回のアイコンのサイズ
+    NSNumber *savedSize = [[NSUserDefaults standardUserDefaults] objectForKey:kIconSizeDefaultsKey];
+    CGFloat iconSize = savedSize != nil ? [savedSize floatValue] : 64;
+    if (iconSize < 32 || iconSize > 128) iconSize = 64;
+    AFSetRequiredIconPoints((int)iconSize);
+    [iconView setIconSize:iconSize];
+    [iconSizeSlider setFloatValue:iconSize];
     [iconScrollView setDocumentView:iconView];
     [contentContainer addSubview:listScrollView];
     [splitView addSubview:contentContainer];
@@ -531,6 +587,22 @@ static id AFVisibleModernQuickLookPanel(void)
         [selectedPaths addObject:[entry path]];
     }
 
+    // 同じフォルダの読み直し（変化の知らせなど）なら、アイコン表示のスクロール位置を保つ
+    BOOL sameFolder = (displayedPath != nil && [displayedPath isEqualToString:[listing path]]);
+    NSPoint iconScroll = [[iconScrollView contentView] bounds].origin;
+    [displayedPath release];
+    displayedPath = [[listing path] copy];
+
+    // ローカルのフォルダは変化を監視する（NAS は前に来たときに読み直す）
+    currentIsNetwork = [listing onNetworkVolume];
+    NSString *watchTarget = ([listing succeeded] && !currentIsNetwork) ? [listing path] : nil;
+    if (!(watchTarget == nil && watchedPath == nil) && ![watchTarget isEqualToString:watchedPath]) {
+        [[AFFolderWatcher sharedWatcher] unwatchPath:watchedPath];
+        [watchedPath release];
+        watchedPath = [watchTarget copy];
+        [[AFFolderWatcher sharedWatcher] watchPath:watchedPath];
+    }
+
     [entries release];
     entries = [AFSortEntries(AFEntriesWithLocalizedNames([listing entries], [listing path]),
                              sortKey, sortAscending) retain];
@@ -551,6 +623,7 @@ static id AFVisibleModernQuickLookPanel(void)
     }
     [listView selectRowIndexes:rows byExtendingSelection:NO];
     [iconView setEntries:entries];
+    if (sameFolder) [iconView scrollPoint:iconScroll];
     [iconView selectEntriesWithPaths:selectedPaths];
 
     // 新規フォルダや名称変更のあと: その項目を選んで見える位置へ
@@ -607,19 +680,28 @@ static id AFVisibleModernQuickLookPanel(void)
     [self showPath:path pushHistory:YES];
 }
 
-// ウインドウが手前に来たら読み直す（他のアプリで増えた・消えたファイルを反映する）。
-// フォルダの変更監視（kqueue）を入れるまでの簡易的な方法。
+// ローカルのフォルダは kqueue で監視しているので、変化があれば知らせが来る。
+// NAS は監視できない（他のMacでの変更は届かない）ので、ウインドウが前に来たら読み直す。
 - (void)windowDidBecomeMain:(NSNotification *)note
 {
-    if (currentPath != nil && !loading && viewMode != AFViewModeColumn) {
+    if (currentIsNetwork && currentPath != nil && !loading && viewMode != AFViewModeColumn) {
         [self reloadCurrentFolder];
     }
+}
+
+// 取り消しの記録はアプリで1つ（どのウインドウで ⌘Z を押しても、最後の操作から戻る）
+- (NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)window
+{
+    return [AFFileOperations undoManager];
 }
 
 - (void)windowWillClose:(NSNotification *)note
 {
     windowClosed = YES;
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [[AFFolderWatcher sharedWatcher] unwatchPath:watchedPath];
+    [watchedPath release];
+    watchedPath = nil;
     [iconRequest cancel];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:AFFolderContentsChangedNotification object:nil];
     if ([[AFPreviewController sharedController] owner] == self) {
@@ -700,8 +782,22 @@ static id AFVisibleModernQuickLookPanel(void)
     if ([newView superview] != contentContainer) {
         [contentContainer addSubview:newView];
     }
+    [iconSizeSlider setHidden:(mode != AFViewModeIcon)];
     [[self window] makeFirstResponder:responder];
     [self updateStatus];
+}
+
+- (void)iconSizeChanged:(id)sender
+{
+    // 8 ポイント刻み
+    CGFloat size = floor([iconSizeSlider floatValue] / 8.0 + 0.5) * 8.0;
+    [iconView setIconSize:size];
+    [[NSUserDefaults standardUserDefaults] setObject:[NSNumber numberWithFloat:size] forKey:kIconSizeDefaultsKey];
+    // 64 を超えたら、本物のアイコンを細かく作り直す（足りているものは何もしない）
+    AFSetRequiredIconPoints((int)size);
+    [iconRequest cancel];
+    [iconRequest release];
+    iconRequest = [AFLoadIconsInBackground(entries, self, @selector(iconsLoaded:)) retain];
 }
 
 - (void)viewModeClicked:(id)sender
@@ -875,6 +971,10 @@ static id AFVisibleModernQuickLookPanel(void)
     [pendingSelectPath release];
     pendingSelectPath = [newPath copy];
     pendingRename = NO;
+    if (![newPath isEqualToString:oldPath]) {
+        [AFFileOperations registerUndoMoveBack:[NSArray arrayWithObject:[NSArray arrayWithObjects:oldPath, newPath, nil]]
+                                    actionName:AFLocalized(@"Rename")];
+    }
     [self notifyChangedFolder:[oldPath stringByDeletingLastPathComponent]];
 }
 
@@ -918,6 +1018,19 @@ static id AFVisibleModernQuickLookPanel(void)
         pendingRename = NO;
     }
     [self notifyChangedFolder:[result objectForKey:@"folder"]];
+    // 取り消しの記録: 移動なら元の場所へ戻す、コピーならできたものをゴミ箱へ
+    BOOL wasMove = [[result objectForKey:@"move"] boolValue];
+    if (wasMove) {
+        NSArray *sources = [result objectForKey:@"sources"];
+        NSMutableArray *pairs = [NSMutableArray array];
+        NSUInteger i;
+        for (i = 0; i < [created count] && i < [sources count]; i++) {
+            [pairs addObject:[NSArray arrayWithObjects:[sources objectAtIndex:i], [created objectAtIndex:i], nil]];
+        }
+        [AFFileOperations registerUndoMoveBack:pairs actionName:AFLocalized(@"Move")];
+    } else {
+        [AFFileOperations registerUndoTrashPaths:created actionName:AFLocalized(@"Copy")];
+    }
     // 移動なら、移動元のフォルダも中身が減っている
     NSEnumerator *e = [[result objectForKey:@"sourceFolders"] objectEnumerator];
     NSString *sourceFolder;
@@ -938,7 +1051,10 @@ static id AFVisibleModernQuickLookPanel(void)
     NSArray *selected = [self selectedEntries];
     if ([selected count] == 0) return;
     NSArray *paths = [selected valueForKey:@"path"];
-    if ([AFFileOperations moveToTrash:paths]) {
+    NSArray *trashed = nil;
+    if ([AFFileOperations moveToTrash:paths trashedPairs:&trashed]) {
+        // 取り消すとゴミ箱から元の場所へ戻す（ゴミ箱を使えなかったものは戻せない）
+        [AFFileOperations registerUndoMoveBack:trashed actionName:AFLocalized(@"Move to Trash")];
         NSMutableSet *folders = [NSMutableSet set];
         NSEnumerator *e = [paths objectEnumerator];
         NSString *p;
@@ -1018,6 +1134,17 @@ static id AFVisibleModernQuickLookPanel(void)
     if (action == @selector(goBack:)) return historyIndex > 0;
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
+    if (action == @selector(applyLabel:)) {
+        NSArray *selected = [self selectedEntries];
+        BOOL all = [selected count] > 0;
+        NSEnumerator *e = [selected objectEnumerator];
+        AFFileEntry *entry;
+        while ((entry = [e nextObject]) != nil) {
+            if ([entry labelIndex] != [item tag]) all = NO;
+        }
+        [item setState:(all ? NSOnState : NSOffState)];
+        return [selected count] > 0;
+    }
     if (action == @selector(openSelection:) || action == @selector(toggleQuickLook:)) {
         return [[self selectedEntries] count] > 0;
     }
@@ -1143,6 +1270,35 @@ NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
         if ([entry isFolder]) folder = [entry path];
     }
     return [self performDrop:info toFolder:folder];
+}
+
+// ---------------------------------------------------------------------------
+// ラベル
+
+- (int)labelForRow:(NSInteger)row
+{
+    if (row < 0 || row >= (NSInteger)[entries count]) return 0;
+    return [(AFFileEntry *)[entries objectAtIndex:row] labelIndex];
+}
+
+- (IBAction)applyLabel:(id)sender
+{
+    int label = (int)[sender tag];
+    BOOL failed = NO;
+    NSEnumerator *e = [[self selectedEntries] objectEnumerator];
+    AFFileEntry *entry;
+    while ((entry = [e nextObject]) != nil) {
+        if (AFWriteLabelAtPath([entry path], label)) {
+            [entry setLabelIndex:label];
+        } else {
+            failed = YES;
+        }
+    }
+    if (failed) NSBeep();   // NAS など、ラベルを付けられない場所
+    // フォルダの中身は変わらない（監視の知らせは来ない）ので、その場で描き直す
+    [listView setNeedsDisplay:YES];
+    [iconView setNeedsDisplay:YES];
+    [[columnView view] setNeedsDisplay:YES];
 }
 
 // ---------------------------------------------------------------------------

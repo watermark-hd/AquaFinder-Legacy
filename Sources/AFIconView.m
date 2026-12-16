@@ -4,10 +4,9 @@
 #import "AFFileEntry.h"
 #import "AFDragDrop.h"
 
-static const CGFloat kCellWidth = 104.0;
-static const CGFloat kCellHeight = 104.0;
-static const CGFloat kIconSize = 64.0;
 static const CGFloat kTopMargin = 8.0;
+static const CGFloat kMinCellWidth = 104.0;   // 名前が2行入る幅
+static const CGFloat kLabelArea = 40.0;       // アイコンの下の名前の分
 static const CGFloat kLabelFontSize = 12.0;
 
 // 角の丸い四角形（NSBezierPath の bezierPathWithRoundedRect は 10.5 からなので自前で作る）
@@ -59,6 +58,7 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
         dropIndex = NSNotFound;
         clickedIndex = NSNotFound;
         columns = 1;
+        iconSize = 64;
         [self registerForDraggedTypes:[NSArray arrayWithObject:NSFilenamesPboardType]];
     }
     return self;
@@ -75,6 +75,32 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
 - (BOOL)isFlipped { return YES; }        // 上から下へ並べる
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)isOpaque { return YES; }
+
+- (CGFloat)cellWidth
+{
+    return (iconSize + kLabelArea > kMinCellWidth) ? iconSize + kLabelArea : kMinCellWidth;
+}
+
+- (CGFloat)cellHeight
+{
+    return iconSize + kLabelArea;
+}
+
+- (CGFloat)iconSize
+{
+    return iconSize;
+}
+
+- (void)setIconSize:(CGFloat)size
+{
+    if (size < 16) size = 16;
+    if (size == iconSize) return;
+    // 選択中の項目が見えたままになるよう、描き直したあとでスクロールし直す
+    iconSize = size;
+    [self recalculateLayout];
+    [self scrollSelectionToVisible];
+    [self setNeedsDisplay:YES];
+}
 
 - (void)setDelegate:(id)aDelegate
 {
@@ -133,12 +159,12 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
 {
     NSScrollView *scrollView = [self enclosingScrollView];
     NSSize visible = scrollView ? [scrollView contentSize] : [self frame].size;
-    NSUInteger newColumns = (NSUInteger)floor(visible.width / kCellWidth);
+    NSUInteger newColumns = (NSUInteger)floor(visible.width / [self cellWidth]);
     if (newColumns < 1) newColumns = 1;
     columns = newColumns;
 
     NSUInteger rows = ([entries count] + columns - 1) / columns;
-    CGFloat height = kTopMargin + rows * kCellHeight;
+    CGFloat height = kTopMargin + rows * [self cellHeight];
     if (height < visible.height) height = visible.height;
     [super setFrameSize:NSMakeSize(visible.width, height)];
 }
@@ -158,18 +184,18 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
 {
     // 余った幅は、列の間に均等に配る
     CGFloat totalWidth = [self bounds].size.width;
-    CGFloat spare = totalWidth - columns * kCellWidth;
+    CGFloat spare = totalWidth - columns * [self cellWidth];
     CGFloat gap = (columns > 0) ? spare / columns : 0;
     NSUInteger row = index / columns;
     NSUInteger column = index % columns;
-    return NSMakeRect(floor(gap / 2 + column * (kCellWidth + gap)),
-                      kTopMargin + row * kCellHeight,
-                      kCellWidth, kCellHeight);
+    return NSMakeRect(floor(gap / 2 + column * ([self cellWidth] + gap)),
+                      kTopMargin + row * [self cellHeight],
+                      [self cellWidth], [self cellHeight]);
 }
 
 - (NSRect)iconRectInCell:(NSRect)cell
 {
-    return NSMakeRect(NSMidX(cell) - kIconSize / 2, cell.origin.y + 4, kIconSize, kIconSize);
+    return NSMakeRect(NSMidX(cell) - iconSize / 2, cell.origin.y + 4, iconSize, iconSize);
 }
 
 - (NSUInteger)indexAtPoint:(NSPoint)point
@@ -222,7 +248,7 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
             [AFRoundedRectPath(NSInsetRect(iconRect, -4, -4), 5) fill];
         }
 
-        AFDrawIcon([entry largeIcon], iconRect, YES, 1.0);
+        AFDrawIcon([entry iconForSize:iconSize], iconRect, YES, 1.0);
 
         // 名前（最大2行）
         NSColor *textColor = selected ? [NSColor whiteColor] : [NSColor blackColor];
@@ -230,7 +256,7 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
             font, NSFontAttributeName, textColor, NSForegroundColorAttributeName,
             paragraph, NSParagraphStyleAttributeName, nil];
         NSString *name = [entry name];
-        CGFloat maxTextWidth = kCellWidth - 8;
+        CGFloat maxTextWidth = [self cellWidth] - 8;
         CGFloat lineHeight = ceil([font ascender] - [font descender] + 1);
         CGFloat textWidth = ceil([name sizeWithAttributes:attrs].width) + 2;
         BOOL twoLines = textWidth > maxTextWidth;
@@ -238,6 +264,12 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
         NSRect textRect = NSMakeRect(NSMidX(cell) - labelWidth / 2, NSMaxY(iconRect) + 5,
                                      labelWidth, lineHeight * (twoLines ? 2 : 1));
 
+        // ラベルの色: 選んでいないときは名前の後ろをラベルの色の角丸に（Snow Leopard と同じ）
+        NSColor *label = AFLabelColor([entry labelIndex]);
+        if (label != nil && !selected) {
+            [label set];
+            [AFRoundedRectPath(NSInsetRect(textRect, -4, -1), 7) fill];
+        }
         // 選択中: 名前の後ろに青い角丸（ウインドウが前面でないときはグレー）
         if (selected) {
             NSColor *labelColor = focused
@@ -371,7 +403,7 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
             NSRect r = NSMakeRect(iconRect.origin.x - bounds.origin.x,
                                   NSMaxY(bounds) - NSMaxY(iconRect),
                                   iconRect.size.width, iconRect.size.height);
-            AFDrawIcon([[entries objectAtIndex:index] largeIcon], r, NO, 0.6);
+            AFDrawIcon([[entries objectAtIndex:index] iconForSize:iconSize], r, NO, 0.6);
         }
         index = [selection indexGreaterThanIndex:index];
     }

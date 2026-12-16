@@ -4,6 +4,7 @@
 #import "AFDirectoryLoader.h"
 #import "AFFileEntry.h"
 #import "AFDragDrop.h"
+#import "AFFolderWatcher.h"
 
 // ---------------------------------------------------------------------------
 // カラム表示の1列（NSBrowser の中の NSMatrix）。NSBrowser には Tiger では
@@ -231,6 +232,7 @@
 - (NSString *)pathForColumn:(NSInteger)column;
 - (void)startLoadingPath:(NSString *)path;
 - (NSArray *)entriesForColumn:(NSInteger)column;
+- (void)unwatchAll;
 @end
 
 @implementation AFColumnViewController
@@ -242,6 +244,7 @@
         listings = [[NSMutableDictionary alloc] init];
         freeBytesByPath = [[NSMutableDictionary alloc] init];
         pendingPaths = [[NSMutableSet alloc] init];
+        watchedPaths = [[NSMutableSet alloc] init];
 
         browser = [[NSBrowser alloc] initWithFrame:frame];
         [browser setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
@@ -266,6 +269,8 @@
 {
     [iconRequests makeObjectsPerformSelector:@selector(cancel)];
     [iconRequests release];
+    [self unwatchAll];
+    [watchedPaths release];
     [browser setDelegate:nil];
     [browser release];
     [rootPath release];
@@ -285,8 +290,19 @@
     delegate = aDelegate;
 }
 
+- (void)unwatchAll
+{
+    NSEnumerator *e = [watchedPaths objectEnumerator];
+    NSString *path;
+    while ((path = [e nextObject]) != nil) {
+        [[AFFolderWatcher sharedWatcher] unwatchPath:path];
+    }
+    [watchedPaths removeAllObjects];
+}
+
 - (void)invalidate
 {
+    [self unwatchAll];
     invalidated = YES;
     delegate = nil;
     [iconRequests makeObjectsPerformSelector:@selector(cancel)];
@@ -315,6 +331,7 @@
     if (rootPath == nil) return;
     // 今の選択を覚えておき、読み直したあとで同じ場所まで開き直す
     NSString *selectedPath = [browser path];
+    [self unwatchAll];
     [listings removeAllObjects];
     [freeBytesByPath removeAllObjects];
     [browser loadColumnZero];
@@ -356,6 +373,30 @@
     if (invalidated) return;
 
     NSArray *columnEntries = AFEntriesWithLocalizedNames([listing entries], path);
+    // ローカルの列のフォルダは変化を監視する（NAS は監視できない）
+    if ([listing succeeded] && ![listing onNetworkVolume] && ![watchedPaths containsObject:path]) {
+        // 開いたフォルダを全部見張り続けるとファイル記述子が足りなくなる（Tiger は 256 まで）。
+        // 多くなったら、今の列に出ていないフォルダの監視はやめる（その中身の記憶も捨てる）
+        if ([watchedPaths count] >= 32) {
+            NSMutableSet *visible = [NSMutableSet set];
+            NSInteger c;
+            for (c = 0; c <= [browser lastColumn]; c++) {
+                NSString *columnPath = [self pathForColumn:c];
+                if (columnPath != nil) [visible addObject:columnPath];
+            }
+            NSEnumerator *e = [[[watchedPaths copy] autorelease] objectEnumerator];
+            NSString *old;
+            while ((old = [e nextObject]) != nil) {
+                if (![visible containsObject:old]) {
+                    [[AFFolderWatcher sharedWatcher] unwatchPath:old];
+                    [watchedPaths removeObject:old];
+                    [listings removeObjectForKey:old];
+                }
+            }
+        }
+        [watchedPaths addObject:path];
+        [[AFFolderWatcher sharedWatcher] watchPath:path];
+    }
     [listings setObject:columnEntries forKey:path];
     // 本物のアイコンは裏で作って、届いたら列のセルの絵を差し替える
     if (iconRequests == nil) iconRequests = [[NSMutableArray alloc] init];

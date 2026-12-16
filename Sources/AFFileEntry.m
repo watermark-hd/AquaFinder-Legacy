@@ -2,10 +2,20 @@
 
 #import "AFFileEntry.h"
 #import <ApplicationServices/ApplicationServices.h>
+#include <sys/attr.h>
+#include <unistd.h>
 
 // 読み込んだアイコンのキャッシュ（パス → [変更日, 画像]）。同じフォルダに戻ったときや、
 // ウインドウが前に来て読み直したときに、もう一度作らずに済ませる。メインスレッド専用。
 static NSMutableDictionary *gIconCache = nil;
+
+// 本物のアイコンを何ポイントまでの細かさで作るか（アイコン表示のサイズが 64 を超えたら 128）
+static int gRequiredIconPoints = 64;
+
+void AFSetRequiredIconPoints(int points)
+{
+    gRequiredIconPoints = (points > 64) ? 128 : 64;
+}
 static const unsigned kIconCacheLimit = 3000;
 
 // 種類ごとの汎用アイコン（キー → [元の画像, 16px, 64px]）。iconForFileType: と
@@ -30,6 +40,7 @@ static NSArray *AFTypeIcons(NSString *typeKey, NSString *fileType)
 
 @interface AFFileEntry (Private)
 - (NSArray *)typeIcons;
+- (NSImage *)typeIconOfSize:(CGFloat)points;
 @end
 
 @implementation AFFileEntry
@@ -58,9 +69,13 @@ static NSArray *AFTypeIcons(NSString *typeKey, NSString *fileType)
     [baseIcon release];
     [icon release];
     [largeIcon release];
+    [sizedIcon release];
     [kind release];
     [super dealloc];
 }
+
+- (int)labelIndex { return label; }
+- (void)setLabelIndex:(int)aLabel { label = aLabel; }
 
 - (NSString *)path { return path; }
 - (NSString *)name { return name; }
@@ -116,6 +131,7 @@ static BOOL AFExtensionIsPackage(NSString *extension)
             NSArray *cached = [gIconCache objectForKey:path];
             if (cached != nil && [[cached objectAtIndex:0] isEqual:modificationDate]) {
                 baseIcon = [[cached objectAtIndex:1] retain];
+                iconPoints = [[cached objectAtIndex:2] intValue];
                 iconIsFinal = YES;
                 return baseIcon;
             }
@@ -148,25 +164,64 @@ static BOOL AFExtensionIsPackage(NSString *extension)
 {
     if (onNetworkVolume) return NO;
     [self baseIcon];   // キャッシュにあればここで本物になる
-    return !iconIsFinal;
+    // 本物でも、今のアイコン表示のサイズに対して粗ければ作り直す
+    return !iconIsFinal || iconPoints < gRequiredIconPoints;
 }
 
-- (void)setLoadedIcon:(NSImage *)image
+- (void)setLoadedIcon:(NSImage *)image points:(int)points
 {
     if (image == nil) return;
     [baseIcon release];
     baseIcon = [image retain];
     iconIsFinal = YES;
+    iconPoints = points;
     [icon release];
     icon = nil;
     [largeIcon release];
     largeIcon = nil;
+    [sizedIcon release];
+    sizedIcon = nil;
 
     if (gIconCache == nil) gIconCache = [[NSMutableDictionary alloc] init];
     if ([gIconCache count] > kIconCacheLimit) [gIconCache removeAllObjects];
     if (modificationDate != nil) {
-        [gIconCache setObject:[NSArray arrayWithObjects:modificationDate, image, nil] forKey:path];
+        [gIconCache setObject:[NSArray arrayWithObjects:modificationDate, image, [NSNumber numberWithInt:points], nil]
+                       forKey:path];
     }
+}
+
+- (NSImage *)iconForSize:(CGFloat)points
+{
+    if (points <= 16) return [self icon];
+    if (points == 64) return [self largeIcon];
+    [self baseIcon];
+    if (sizedIcon == nil || sizedIconSize != points) {
+        [sizedIcon release];
+        if (!iconIsFinal) {
+            sizedIcon = [[self typeIconOfSize:points] retain];
+        } else {
+            sizedIcon = [baseIcon copy];
+            [sizedIcon setSize:NSMakeSize(points, points)];
+        }
+        sizedIconSize = points;
+    }
+    return sizedIcon;
+}
+
+// 仮のアイコンも、大きさごとに種類で使い回す
+- (NSImage *)typeIconOfSize:(CGFloat)points
+{
+    static NSMutableDictionary *sized = nil;
+    if (sized == nil) sized = [[NSMutableDictionary alloc] init];
+    NSImage *base = [[self typeIcons] objectAtIndex:0];
+    NSString *key = [NSString stringWithFormat:@"%p@%d", base, (int)points];
+    NSImage *image = [sized objectForKey:key];
+    if (image == nil) {
+        image = [[base copy] autorelease];
+        [image setSize:NSMakeSize(points, points)];
+        [sized setObject:image forKey:key];
+    }
+    return image;
 }
 
 - (NSImage *)icon
@@ -301,7 +356,7 @@ static NSBitmapImageRep *AFBitmapFromIconRef(IconRef iconRef, int pixels)
     return rep;
 }
 
-static NSImage *AFIconImageForPath(NSString *path, BOOL highResolution)
+static NSImage *AFIconImageForPath(NSString *path, BOOL highResolution, int maxPoints)
 {
     FSRef ref;
     if (FSPathMakeRef((const UInt8 *)[path fileSystemRepresentation], &ref, NULL) != noErr) return nil;
@@ -312,17 +367,18 @@ static NSImage *AFIconImageForPath(NSString *path, BOOL highResolution)
         return nil;
     }
     NSImage *image = [[[NSImage alloc] initWithSize:NSMakeSize(64, 64)] autorelease];
-    // 16px（リスト・カラム）と 64px（アイコン表示）。Retina の Mac では倍の大きさも
-    int sizes[4] = { 16, 64, 32, 128 };
-    int count = highResolution ? 4 : 2;
-    int i;
+    // 16pt（リスト・カラム）と 64pt（アイコン表示）。アイコン表示を大きくしていれば 128pt も。
+    // Retina の Mac では、それぞれ倍の細かさの画像も入れる
+    int points[3] = { 16, 64, 128 };
+    int count = (maxPoints > 64) ? 3 : 2;
+    int i, scale;
     for (i = 0; i < count; i++) {
-        NSBitmapImageRep *rep = AFBitmapFromIconRef(iconRef, sizes[i]);
-        if (rep == nil) continue;
-        // 32px・128px は 16pt・64pt の2倍の細かさとして入れる
-        int points = (sizes[i] == 32) ? 16 : (sizes[i] == 128) ? 64 : sizes[i];
-        [rep setSize:NSMakeSize(points, points)];
-        [image addRepresentation:rep];
+        for (scale = 1; scale <= (highResolution ? 2 : 1); scale++) {
+            NSBitmapImageRep *rep = AFBitmapFromIconRef(iconRef, points[i] * scale);
+            if (rep == nil) continue;
+            [rep setSize:NSMakeSize(points[i], points[i])];
+            [image addRepresentation:rep];
+        }
     }
     ReleaseIconRef(iconRef);
     return [[image representations] count] > 0 ? image : nil;
@@ -370,7 +426,7 @@ static NSImage *AFIconImageForPath(NSString *path, BOOL highResolution)
     NSString *path;
     while (!cancelled && (path = [e nextObject]) != nil) {
         NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
-        NSImage *image = AFIconImageForPath(path, highResolution);
+        NSImage *image = AFIconImageForPath(path, highResolution, requiredPoints);
         if (image != nil) [batch addObject:[NSArray arrayWithObjects:path, image, nil]];
         // 少しずつ画面に出す（最初の数件はすぐに）
         if ([batch count] >= 8) {
@@ -395,7 +451,7 @@ static NSImage *AFIconImageForPath(NSString *path, BOOL highResolution)
     NSArray *pair;
     while ((pair = [e nextObject]) != nil) {
         AFFileEntry *entry = [entryByPath objectForKey:[pair objectAtIndex:0]];
-        [entry setLoadedIcon:[pair objectAtIndex:1]];
+        [entry setLoadedIcon:[pair objectAtIndex:1] points:requiredPoints];
     }
     [target performSelector:selector withObject:self];
 }
@@ -419,6 +475,7 @@ AFIconLoadRequest *AFLoadIconsInBackground(NSArray *entries, id target, SEL sele
     request->entryByPath = [byPath retain];
     request->target = [target retain];
     request->selector = selector;
+    request->requiredPoints = gRequiredIconPoints;
     // Retina の Mac か（10.7 以降のメソッドがあり、倍率が 2 以上）。NSScreen はメインスレッドで
     NSScreen *screen = [NSScreen mainScreen];
     if ([screen respondsToSelector:@selector(backingScaleFactor)]) {
@@ -431,4 +488,79 @@ AFIconLoadRequest *AFLoadIconsInBackground(NSArray *entries, id target, SEL sele
         [request finish:nil];
     }
     return request;
+}
+
+// ---------------------------------------------------------------------------
+// ラベル
+
+// FinderInfo（32バイト）の 8〜9 バイト目が finderFlags（ファイルもフォルダも同じ位置）。
+// その 1〜3 ビット目がラベルの番号。ディスク上の並びはビッグエンディアン。
+struct AFFinderInfoBuffer {
+    u_int32_t length;
+    unsigned char finderInfo[32];
+};
+
+static BOOL AFReadFinderInfo(const char *path, unsigned char *info)
+{
+    struct attrlist attrs;
+    memset(&attrs, 0, sizeof(attrs));
+    attrs.bitmapcount = ATTR_BIT_MAP_COUNT;
+    attrs.commonattr = ATTR_CMN_FNDRINFO;
+    struct AFFinderInfoBuffer buffer;
+    if (getattrlist(path, &attrs, &buffer, sizeof(buffer), FSOPT_NOFOLLOW) != 0) return NO;
+    memcpy(info, buffer.finderInfo, 32);
+    return YES;
+}
+
+int AFReadLabelAtPath(const char *path)
+{
+    unsigned char info[32];
+    if (!AFReadFinderInfo(path, info)) return 0;
+    unsigned flags = ((unsigned)info[8] << 8) | info[9];
+    return (int)((flags >> 1) & 7);
+}
+
+BOOL AFWriteLabelAtPath(NSString *path, int label)
+{
+    const char *cpath = [path fileSystemRepresentation];
+    unsigned char info[32];
+    if (!AFReadFinderInfo(cpath, info)) return NO;
+    unsigned flags = ((unsigned)info[8] << 8) | info[9];
+    flags = (flags & ~0x0Eu) | (((unsigned)label & 7) << 1);
+    info[8] = (unsigned char)(flags >> 8);
+    info[9] = (unsigned char)(flags & 0xFF);
+    struct attrlist attrs;
+    memset(&attrs, 0, sizeof(attrs));
+    attrs.bitmapcount = ATTR_BIT_MAP_COUNT;
+    attrs.commonattr = ATTR_CMN_FNDRINFO;
+    return setattrlist(cpath, &attrs, info, sizeof(info), FSOPT_NOFOLLOW) == 0;
+}
+
+NSColor *AFLabelColor(int label)
+{
+    // Snow Leopard の Finder のラベルの色に近いもの
+    switch (label) {
+        case 1: return [NSColor colorWithCalibratedRed:0.66 green:0.66 blue:0.66 alpha:1.0];  // グレイ
+        case 2: return [NSColor colorWithCalibratedRed:0.70 green:0.86 blue:0.36 alpha:1.0];  // グリーン
+        case 3: return [NSColor colorWithCalibratedRed:0.78 green:0.60 blue:0.86 alpha:1.0];  // パープル
+        case 4: return [NSColor colorWithCalibratedRed:0.47 green:0.69 blue:0.99 alpha:1.0];  // ブルー
+        case 5: return [NSColor colorWithCalibratedRed:0.98 green:0.90 blue:0.36 alpha:1.0];  // イエロー
+        case 6: return [NSColor colorWithCalibratedRed:0.99 green:0.45 blue:0.43 alpha:1.0];  // レッド
+        case 7: return [NSColor colorWithCalibratedRed:0.99 green:0.70 blue:0.33 alpha:1.0];  // オレンジ
+    }
+    return nil;
+}
+
+NSString *AFLabelName(int label)
+{
+    switch (label) {
+        case 1: return AFLocalized(@"Gray");
+        case 2: return AFLocalized(@"Green");
+        case 3: return AFLocalized(@"Purple");
+        case 4: return AFLocalized(@"Blue");
+        case 5: return AFLocalized(@"Yellow");
+        case 6: return AFLocalized(@"Red");
+        case 7: return AFLocalized(@"Orange");
+    }
+    return AFLocalized(@"No Label");
 }

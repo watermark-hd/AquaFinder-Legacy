@@ -22,6 +22,10 @@
 // ゴミ箱に入れる。ゴミ箱が使えない場所（NAS など）では、すぐに削除してよいか確認する。
 // 何か処理したら YES
 + (BOOL)moveToTrash:(NSArray *)paths;
+// 同じだが、自分でゴミ箱に入れたものの [元の場所, ゴミ箱の中の場所] の組を返す（取り消し用）
++ (BOOL)moveToTrash:(NSArray *)paths trashedPairs:(NSArray **)trashedPairs;
+// ゴミ箱へ rename() する。入れられなかったものは failed に入る。[元の場所, ゴミ箱の中] の組を返す
++ (NSArray *)trashPaths:(NSArray *)paths failed:(NSMutableArray *)failed;
 
 // paths を folder にコピーする（非同期）。duplicate が YES なら「〜 のコピー」という名前にする。
 // 全部終わったら、メインスレッドで [target selector:(NSDictionary *)result] を呼ぶ。
@@ -42,4 +46,13 @@
 + (void)writePathsToPasteboard:(NSArray *)paths;
 + (NSArray *)pathsFromPasteboard;
 
+@end
+
+// 取り消し（⌘Z）。記録はアプリで1つ（どのウインドウから操作しても同じ順に戻る）
+@interface AFFileOperations (Undo)
++ (NSUndoManager *)undoManager;
+// pairs: [[戻す先, 今ある場所], ...]。取り消すと、今ある場所から戻す先へ移す
++ (void)registerUndoMoveBack:(NSArray *)pairs actionName:(NSString *)name;
+// 取り消すと paths をゴミ箱に入れる（コピー・複製の取り消し）
++ (void)registerUndoTrashPaths:(NSArray *)paths actionName:(NSString *)name;
 @end

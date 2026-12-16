@@ -19,10 +19,14 @@
     BOOL onNetworkVolume;   // NAS 上なら、アイコンと種類をファイルに触らずに決める
     BOOL isPackage;
     BOOL packageChecked;
+    int label;              // Finder のラベル（0 = なし、1〜7）
 
     // 表示時に遅れて埋める値
     NSImage *baseIcon;      // 取得したままのアイコン（いろいろな大きさの画像を含む）
     BOOL iconIsFinal;       // baseIcon が本物か（NO なら種類ごとの仮のアイコン）
+    int iconPoints;         // 本物のアイコンを何ポイントまでの細かさで作ったか
+    NSImage *sizedIcon;     // アイコン表示のサイズを変えたときの大きさ（16・64 以外）
+    CGFloat sizedIconSize;
     NSImage *icon;          // 16px（リスト・カラム表示）
     NSImage *largeIcon;     // 64px（アイコン表示）
     NSString *kind;
@@ -38,6 +42,8 @@
 - (BOOL)isDirectory;
 - (unsigned long long)size;
 - (NSDate *)modificationDate;
+- (int)labelIndex;
+- (void)setLabelIndex:(int)aLabel;
 
 // 中に入れるフォルダか（.app などのパッケージは NO）。メインスレッド専用
 - (BOOL)isFolder;
@@ -49,7 +55,9 @@
 
 // 本物のアイコンをまだ読んでいないか / 裏で作ったアイコンに差し替える（メインスレッド専用）
 - (BOOL)needsIconLoad;
-- (void)setLoadedIcon:(NSImage *)image;
+- (void)setLoadedIcon:(NSImage *)image points:(int)points;
+// アイコン表示の大きさ（ポイント）のアイコン
+- (NSImage *)iconForSize:(CGFloat)points;
 
 // 名前の並べ替え（Finderと同じく大文字小文字を区別せず、数字は数値として比べる）
 - (NSComparisonResult)compareByName:(AFFileEntry *)other;
@@ -81,6 +89,7 @@ NSArray *AFSortEntries(NSArray *entries, NSString *key, BOOL ascending);
     SEL selector;
     BOOL cancelled;
     BOOL highResolution;            // Retina なら倍の大きさの画像も作る
+    int requiredPoints;             // 何ポイントまでの細かさで作るか
     BOOL finished;
 }
 - (void)cancel;
@@ -88,3 +97,14 @@ NSArray *AFSortEntries(NSArray *entries, NSString *key, BOOL ascending);
 @end
 
 AFIconLoadRequest *AFLoadIconsInBackground(NSArray *entries, id target, SEL selector);
+
+// アイコン表示のサイズ（ポイント）。64 を超えると、本物のアイコンを 128pt の細かさで作る
+void AFSetRequiredIconPoints(int points);
+
+// Finder のラベル（色）。番号は Finder と同じ:
+//   0 なし, 1 グレイ, 2 グリーン, 3 パープル, 4 ブルー, 5 イエロー, 6 レッド, 7 オレンジ
+// 読み書きは getattrlist / setattrlist（POSIX なのでスレッドから呼べる）
+int AFReadLabelAtPath(const char *path);
+BOOL AFWriteLabelAtPath(NSString *path, int label);
+NSColor *AFLabelColor(int label);           // 塗りの色（nil ならラベルなし）
+NSString *AFLabelName(int label);           // メニューに出す名前

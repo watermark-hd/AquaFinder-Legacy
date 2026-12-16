@@ -1,6 +1,7 @@
 // AFAppDelegate.m
 
 #import "AFAppDelegate.h"
+#import "AFFileEntry.h"
 #import "AFBrowserWindowController.h"
 
 @interface AFAppDelegate (Menus)
@@ -144,6 +145,31 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     [fileMenu addItem:[NSMenuItem separatorItem]];
     AFAddItem(fileMenu, AFLocalized(@"Duplicate"), @selector(duplicateSelection:), @"d", cmd);
     AFAddItem(fileMenu, AFLocalized(@"Rename..."), @selector(renameSelection:), @"", 0);
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    // ラベル（Finder の色の並び: なし・レッド・オレンジ・イエロー・グリーン・ブルー・パープル・グレイ）
+    NSMenuItem *labelItem = [fileMenu addItemWithTitle:AFLocalized(@"Label:") action:NULL keyEquivalent:@""];
+    NSMenu *labelMenu = [[[NSMenu alloc] initWithTitle:AFLocalized(@"Label:")] autorelease];
+    int order[8] = { 0, 6, 7, 5, 2, 4, 3, 1 };
+    int i;
+    for (i = 0; i < 8; i++) {
+        NSMenuItem *item = AFAddItem(labelMenu, AFLabelName(order[i]), @selector(applyLabel:), @"", 0);
+        [item setTag:order[i]];
+        // 色の丸（「なし」は灰色の枠だけ）
+        NSImage *swatch = [[[NSImage alloc] initWithSize:NSMakeSize(12, 12)] autorelease];
+        [swatch lockFocus];
+        NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1, 1, 10, 10)];
+        NSColor *color = AFLabelColor(order[i]);
+        if (color != nil) {
+            [color set];
+            [circle fill];
+        }
+        [[NSColor colorWithCalibratedWhite:0.45 alpha:1.0] set];
+        [circle setLineWidth:1.0];
+        [circle stroke];
+        [swatch unlockFocus];
+        [item setImage:swatch];
+    }
+    [labelItem setSubmenu:labelMenu];
     [fileMenu addItem:[NSMenuItem separatorItem]];
     unichar backspace = NSBackspaceCharacter;
     AFAddItem(fileMenu, AFLocalized(@"Move to Trash"), @selector(moveSelectionToTrash:),

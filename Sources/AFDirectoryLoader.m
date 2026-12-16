@@ -40,6 +40,7 @@
 - (NSArray *)entries { return entries; }
 - (unsigned long long)freeBytes { return freeBytes; }
 - (BOOL)succeeded { return succeeded; }
+- (BOOL)onNetworkVolume { return onNetworkVolume; }
 
 @end
 
@@ -135,6 +136,10 @@
                                                               size:(unsigned long long)st.st_size
                                                   modificationDate:date
                                                    onNetworkVolume:isNetwork];
+            // ラベルの色はローカルだけ（NAS では1件ごとに通信が増えるので読まない）
+            if (!isNetwork) {
+                [entry setLabelIndex:AFReadLabelAtPath([fullPath fileSystemRepresentation])];
+            }
             [entries addObject:entry];
             [entry release];
         }
@@ -147,6 +152,7 @@
                                                                    entries:entries
                                                                  freeBytes:freeBytes
                                                                  succeeded:ok];
+    listing->onNetworkVolume = isNetwork;
     [request->target performSelectorOnMainThread:request->selector withObject:listing waitUntilDone:NO];
     [listing release];
 

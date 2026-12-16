@@ -24,6 +24,7 @@
     id delegate;                            // retain しない
     BOOL invalidated;
     NSMutableArray *iconRequests;           // アイコンを裏で作っている依頼
+    NSMutableSet *watchedPaths;             // 変化を監視している列のフォルダ（kqueue）
 }
 
 - (id)initWithFrame:(NSRect)frame;

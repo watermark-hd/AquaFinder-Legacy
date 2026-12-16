@@ -11,17 +11,20 @@
 // 読み込み結果。メインスレッドで target の selector に渡される
 @interface AFDirectoryListing : NSObject
 {
+@public
     NSString *path;
     int generation;
     NSArray *entries;           // AFFileEntry の配列（名前順）
     unsigned long long freeBytes;
     BOOL succeeded;
+    BOOL onNetworkVolume;
 }
 - (NSString *)path;
 - (int)generation;
 - (NSArray *)entries;
 - (unsigned long long)freeBytes;
 - (BOOL)succeeded;
+- (BOOL)onNetworkVolume;     // NAS などか（フォルダの監視をしない・ラベルを読まない）
 @end
 
 @interface AFDirectoryLoader : NSObject
