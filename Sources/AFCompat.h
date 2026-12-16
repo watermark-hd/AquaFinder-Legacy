@@ -31,5 +31,12 @@ typedef float CGFloat;
 @end
 #endif
 
+// 10.7 以降（Retina の倍率）
+#if !defined(MAC_OS_X_VERSION_10_7) || MAC_OS_X_VERSION_MAX_ALLOWED < 1070
+@interface NSScreen (AFLionResolution)
+- (CGFloat)backingScaleFactor;
+@end
+#endif
+
 // 日本語のローカライズ文字列（Resources/ja.lproj/Localizable.strings）
 #define AFLocalized(key) NSLocalizedString((key), nil)

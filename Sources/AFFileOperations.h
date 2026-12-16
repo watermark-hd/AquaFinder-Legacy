@@ -29,6 +29,15 @@
 + (void)copyPaths:(NSArray *)paths toFolder:(NSString *)folder duplicate:(BOOL)duplicate
            target:(id)target selector:(SEL)selector;
 
+// paths を folder に移動する（非同期、ドラッグ＆ドロップ用）。同じボリュームなら rename()、
+// 別のボリュームならコピーしてから元を消す。結果は copyPaths: と同じ形で、
+// さらに @"sourceFolders" = 中身が減ったフォルダの集合, @"move" = YES が入る
++ (void)movePaths:(NSArray *)paths toFolder:(NSString *)folder
+           target:(id)target selector:(SEL)selector;
+
+// 2つのパスが同じボリュームにあるか（パスの文字列だけで判断する。ドラッグ中に何度も呼ぶので）
++ (BOOL)path:(NSString *)path isOnSameVolumeAs:(NSString *)otherPath;
+
 // コピー（⌘C）とペースト（⌘V）用のペーストボード
 + (void)writePathsToPasteboard:(NSArray *)paths;
 + (NSArray *)pathsFromPasteboard;

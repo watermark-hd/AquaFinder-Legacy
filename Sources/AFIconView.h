@@ -12,11 +12,19 @@
     NSMutableIndexSet *selection;
     NSUInteger anchorIndex;         // shift クリックの起点
     NSUInteger columns;             // 1行に並ぶ数（幅から計算する）
+
+    id delegate;                    // ドロップの処理を任せる相手（retain しない）
+    NSUInteger dropIndex;           // ドラッグ中、落とし先として強調しているフォルダ
+    NSEvent *mouseDownEvent;        // ドラッグを始めるかもしれないクリック
+    NSUInteger clickedIndex;        // そのときクリックした項目
+    BOOL dragStarted;
 }
 
+- (void)setDelegate:(id)aDelegate;
 - (void)setEntries:(NSArray *)newEntries;
 
 - (NSArray *)selectedEntries;
 - (void)selectEntriesWithPaths:(NSSet *)paths;
+- (void)scrollSelectionToVisible;
 
 @end

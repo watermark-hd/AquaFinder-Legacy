@@ -23,6 +23,7 @@
     NSMutableSet *pendingPaths;             // 読み込み中のパス
     id delegate;                            // retain しない
     BOOL invalidated;
+    NSMutableArray *iconRequests;           // アイコンを裏で作っている依頼
 }
 
 - (id)initWithFrame:(NSRect)frame;

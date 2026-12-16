@@ -140,6 +140,7 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     AFAddItem(fileMenu, AFLocalized(@"Close Window"), @selector(performClose:), @"w", cmd);
     [fileMenu addItem:[NSMenuItem separatorItem]];
     AFAddItem(fileMenu, AFLocalized(@"Get Info"), @selector(getInfo:), @"i", cmd);
+    AFAddItem(fileMenu, AFLocalized(@"Quick Look"), @selector(toggleQuickLook:), @"y", cmd);
     [fileMenu addItem:[NSMenuItem separatorItem]];
     AFAddItem(fileMenu, AFLocalized(@"Duplicate"), @selector(duplicateSelection:), @"d", cmd);
     AFAddItem(fileMenu, AFLocalized(@"Rename..."), @selector(renameSelection:), @"", 0);

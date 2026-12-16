@@ -39,6 +39,8 @@
 
 - (void)dealloc
 {
+    [iconRequests makeObjectsPerformSelector:@selector(cancel)];
+    [iconRequests release];
     [browser setDelegate:nil];
     [browser release];
     [rootPath release];
@@ -62,6 +64,7 @@
 {
     invalidated = YES;
     delegate = nil;
+    [iconRequests makeObjectsPerformSelector:@selector(cancel)];
 }
 
 - (void)setRootPath:(NSString *)path
@@ -127,7 +130,16 @@
     [pendingPaths removeObject:path];
     if (invalidated) return;
 
-    [listings setObject:AFEntriesWithLocalizedNames([listing entries], path) forKey:path];
+    NSArray *columnEntries = AFEntriesWithLocalizedNames([listing entries], path);
+    [listings setObject:columnEntries forKey:path];
+    // 本物のアイコンは裏で作って、届いたら列のセルの絵を差し替える
+    if (iconRequests == nil) iconRequests = [[NSMutableArray alloc] init];
+    // 終わった依頼は捨てる
+    NSInteger i;
+    for (i = (NSInteger)[iconRequests count] - 1; i >= 0; i--) {
+        if ([[iconRequests objectAtIndex:i] isFinished]) [iconRequests removeObjectAtIndex:i];
+    }
+    [iconRequests addObject:AFLoadIconsInBackground(columnEntries, self, @selector(iconsLoaded:))];
     [freeBytesByPath setObject:[NSNumber numberWithUnsignedLongLong:[listing freeBytes]] forKey:path];
 
     // このフォルダを表示している列だけ描き直す
@@ -141,6 +153,23 @@
         }
     }
     [delegate columnViewDidChange:self];
+}
+
+- (void)iconsLoaded:(AFIconLoadRequest *)request
+{
+    if (invalidated) return;
+    NSInteger last = [browser lastColumn];
+    NSInteger column;
+    for (column = 0; column <= last; column++) {
+        NSMatrix *matrix = [browser matrixInColumn:column];
+        NSEnumerator *e = [[matrix cells] objectEnumerator];
+        NSCell *cell;
+        while ((cell = [e nextObject]) != nil) {
+            AFFileEntry *entry = [cell representedObject];
+            if (entry != nil && [cell image] != [entry icon]) [cell setImage:[entry icon]];
+        }
+        [matrix setNeedsDisplay:YES];
+    }
 }
 
 // ---------------------------------------------------------------------------

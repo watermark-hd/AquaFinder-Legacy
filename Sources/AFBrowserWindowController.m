@@ -11,12 +11,66 @@
 #import "AFFileOperations.h"
 #import "AFRenameSheet.h"
 #import "AFInfoPanelController.h"
+#import "AFDragDrop.h"
+#import "AFPreviewPanel.h"
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
 static NSString * const kViewModeItemID = @"AFViewModeItem";
 static NSString * const kViewModeDefaultsKey = @"AFViewMode";
 static const CGFloat kSidebarWidth = 170.0;
 static const CGFloat kStatusBarHeight = 22.0;
+
+// ---------------------------------------------------------------------------
+// Quick Look のパネル（QLPreviewPanel）。10.6 以降は公開 API、10.5 は非公開の
+// 古い API、Tiger には無い（自作の Tiger QuickLook に任せる）。
+// 10.4 SDK でもコンパイルできるよう、クラスは実行時に探してメソッドは自前で宣言する。
+
+@interface NSObject (AFQuickLookPanelMethods)
++ (id)sharedPreviewPanel;
++ (BOOL)sharedPreviewPanelExists;
+- (void)setURLs:(NSArray *)urls currentIndex:(NSUInteger)index preservingDisplayState:(BOOL)preserve;
+@end
+
+static Class AFQuickLookPanelClass(void)
+{
+    static BOOL searched = NO;
+    static Class panelClass = Nil;
+    if (!searched) {
+        searched = YES;
+        panelClass = NSClassFromString(@"QLPreviewPanel");
+        NSArray *candidates = [NSArray arrayWithObjects:
+            @"/System/Library/Frameworks/QuickLookUI.framework",                       // macOS 11 以降
+            @"/System/Library/Frameworks/Quartz.framework/Frameworks/QuickLookUI.framework", // 10.6〜
+            @"/System/Library/PrivateFrameworks/QuickLookUI.framework",                // 10.5
+            nil];
+        NSEnumerator *e = [candidates objectEnumerator];
+        NSString *path;
+        while (panelClass == Nil && (path = [e nextObject]) != nil) {
+            if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+                [[NSBundle bundleWithPath:path] load];
+                panelClass = NSClassFromString(@"QLPreviewPanel");
+            }
+        }
+    }
+    return panelClass;
+}
+
+// 10.6 以降の公開 API（データソースで項目を渡す）が使えるか
+static BOOL AFHasModernQuickLook(void)
+{
+    Class panelClass = AFQuickLookPanelClass();
+    return panelClass != Nil && [panelClass respondsToSelector:@selector(sharedPreviewPanelExists)];
+}
+
+// 開いている Quick Look パネル（無ければ nil。パネルを作らずに調べる）
+static id AFVisibleModernQuickLookPanel(void)
+{
+    if (!AFHasModernQuickLook()) return nil;
+    Class panelClass = AFQuickLookPanelClass();
+    if (![panelClass sharedPreviewPanelExists]) return nil;
+    id panel = [panelClass sharedPreviewPanel];
+    return [panel isVisible] ? panel : nil;
+}
 
 // ---------------------------------------------------------------------------
 // ⌘↓ で「開く」ためのリスト表示。メニューの「開く」は ⌘O が使っているので、
@@ -36,6 +90,11 @@ static const CGFloat kStatusBarHeight = 22.0;
             & (NSCommandKeyMask | NSAlternateKeyMask | NSControlKeyMask | NSShiftKeyMask);
         if (c == NSDownArrowFunctionKey && mods == NSCommandKeyMask) {
             [NSApp sendAction:@selector(openSelection:) to:nil from:self];
+            return;
+        }
+        if (c == ' ' && mods == 0) {
+            // スペースで Quick Look
+            [NSApp sendAction:@selector(toggleQuickLook:) to:nil from:self];
             return;
         }
         if ((c == '\r' || c == 3) && mods == 0) {
@@ -62,6 +121,11 @@ static const CGFloat kStatusBarHeight = 22.0;
 - (void)setViewMode:(int)mode;
 - (void)applySort;
 - (void)updateSortIndicator;
+- (void)updateTitleForPath:(NSString *)path;
+- (void)quickLookSelectionChanged;
+- (void)showBuiltInPreview;
+- (NSString *)targetFolder;
+- (void)copyFinished:(NSDictionary *)result;
 @end
 
 @implementation AFBrowserWindowController
@@ -94,6 +158,11 @@ static const CGFloat kStatusBarHeight = 22.0;
         [self buildToolbar];
         [self buildContent];
         [window center];
+        // Quick Look のパネルはレスポンダチェーンをたどって相手を探すので、
+        // ウインドウの次にこのコントローラが来るようにしておく
+        if ([window nextResponder] == nil) {
+            [window setNextResponder:self];
+        }
 
         [self showPath:path pushHistory:YES];
 
@@ -108,6 +177,10 @@ static const CGFloat kStatusBarHeight = 22.0;
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [pendingSelectPath release];
+    [quickLookURLs release];
+    [iconRequest cancel];
+    [iconRequest release];
+    [iconView setDelegate:nil];
     [sidebar setDelegate:nil];
     [listView setDataSource:nil];
     [listView setDelegate:nil];
@@ -303,6 +376,10 @@ static const CGFloat kStatusBarHeight = 22.0;
     [listView setDelegate:(id)self];
     [listView setTarget:self];
     [listView setDoubleAction:@selector(openSelection:)];
+    // ドラッグ＆ドロップ: 行をドラッグして他のフォルダ・他のアプリへ、ファイルを行（フォルダ）や余白へ
+    [listView registerForDraggedTypes:[NSArray arrayWithObject:NSFilenamesPboardType]];
+    [listView setDraggingSourceOperationMask:AFDragSourceOperations forLocal:YES];
+    [listView setDraggingSourceOperationMask:AFDragSourceOperations forLocal:NO];
     [self updateSortIndicator];
     [listScroll setDocumentView:listView];
 
@@ -317,6 +394,7 @@ static const CGFloat kStatusBarHeight = 22.0;
     iconView = [[AFIconView alloc] initWithFrame:NSMakeRect(0, 0, [iconScrollView contentSize].width,
                                                             [iconScrollView contentSize].height)];
     [iconView setAutoresizingMask:NSViewWidthSizable];
+    [iconView setDelegate:self];
     [iconScrollView setDocumentView:iconView];
     [contentContainer addSubview:listScrollView];
     [splitView addSubview:contentContainer];
@@ -380,17 +458,7 @@ static const CGFloat kStatusBarHeight = 22.0;
 
     [currentPath release];
     currentPath = [path copy];
-
-    // ウインドウのタイトル。NAS 上のフォルダはディスクに触らない名前で済ませる
-    NSWindow *window = [self window];
-    if ([path hasPrefix:@"/Volumes/"]) {
-        // NAS のマウント先そのものなら、本当の共有名（DISK1_PT1 など）を出す
-        NSString *volumeName = AFVolumeDisplayName(path);
-        [window setTitle:(volumeName != nil ? volumeName : [path lastPathComponent])];
-    } else {
-        [window setRepresentedFilename:path];   // タイトルの左にフォルダのアイコンが付く
-        [window setTitle:[[NSFileManager defaultManager] displayNameAtPath:path]];
-    }
+    [self updateTitleForPath:path];
 
     [sidebar highlightPath:path];
     [self updateNavigationControl];
@@ -398,13 +466,45 @@ static const CGFloat kStatusBarHeight = 22.0;
         [columnView setRootPath:path];
     }
 
-    // 中身はまっさらにしてから読み込む（前のフォルダの中身が一瞬見えないように）
+    // 読み込みはふつう一瞬で終わるので、前のフォルダの中身はすぐには消さず、
+    // 新しい中身が届いたら入れ替える（毎回いったん真っ白になるとちらついて重く見える）。
+    // NAS などで時間がかかるときだけ、少し待ってから空にする。
+    [self reloadCurrentFolder];
+    [self performSelector:@selector(clearIfStillLoading:)
+               withObject:[NSNumber numberWithInt:loadGeneration] afterDelay:0.25];
+}
+
+- (void)clearIfStillLoading:(NSNumber *)generation
+{
+    if (!loading || windowClosed || [generation intValue] != loadGeneration) return;
+    [iconRequest cancel];
     [entries release];
     entries = [[NSArray alloc] init];
     [listView deselectAll:nil];
     [listView reloadData];
     [iconView setEntries:entries];
-    [self reloadCurrentFolder];
+}
+
+- (void)iconsLoaded:(AFIconLoadRequest *)request
+{
+    if (request != iconRequest) return;
+    [listView setNeedsDisplay:YES];
+    [iconView setNeedsDisplay:YES];
+}
+
+// ウインドウのタイトル。NAS 上のフォルダはディスクに触らない名前で済ませる
+- (void)updateTitleForPath:(NSString *)path
+{
+    NSWindow *window = [self window];
+    if ([path hasPrefix:@"/Volumes/"]) {
+        // NAS のマウント先そのものなら、本当の共有名（DISK1_PT1 など）を出す
+        NSString *volumeName = AFVolumeDisplayName(path);
+        [window setRepresentedFilename:@""];
+        [window setTitle:(volumeName != nil ? volumeName : [path lastPathComponent])];
+    } else {
+        [window setRepresentedFilename:path];   // タイトルの左にフォルダのアイコンが付く
+        [window setTitle:[[NSFileManager defaultManager] displayNameAtPath:path]];
+    }
 }
 
 - (void)reloadCurrentFolder
@@ -436,6 +536,10 @@ static const CGFloat kStatusBarHeight = 22.0;
                              sortKey, sortAscending) retain];
     freeBytes = [listing freeBytes];
     [listView reloadData];
+    // 本物のアイコンは裏で作って、届いたものから差し替える
+    [iconRequest cancel];
+    [iconRequest release];
+    iconRequest = [AFLoadIconsInBackground(entries, self, @selector(iconsLoaded:)) retain];
 
     NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
     NSUInteger count = [entries count];
@@ -515,13 +619,29 @@ static const CGFloat kStatusBarHeight = 22.0;
 - (void)windowWillClose:(NSNotification *)note
 {
     windowClosed = YES;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [iconRequest cancel];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:AFFolderContentsChangedNotification object:nil];
+    if ([[AFPreviewController sharedController] owner] == self) {
+        [[AFPreviewController sharedController] close];
+    }
+    // このウインドウの Quick Look を出していたら閉じる
+    id panel = AFVisibleModernQuickLookPanel();
+    if (panel != nil && (id)[panel dataSource] == (id)self) {
+        [panel orderOut:nil];
+        [panel setDataSource:nil];
+        [panel setDelegate:nil];
+    }
     [columnView invalidate];
 }
 
 - (void)columnViewDidChange:(AFColumnViewController *)aColumnView
 {
+    // タイトルは一番右の列のフォルダ（Finder のカラム表示と同じ）
+    NSString *folder = [columnView deepestFolderPath];
+    if (folder != nil) [self updateTitleForPath:folder];
     [self updateStatus];
+    [self quickLookSelectionChanged];
 }
 
 // ---------------------------------------------------------------------------
@@ -531,6 +651,17 @@ static const CGFloat kStatusBarHeight = 22.0;
 {
     if (mode != AFViewModeIcon && mode != AFViewModeList && mode != AFViewModeColumn) {
         mode = AFViewModeList;
+    }
+    // カラム表示から切り替えるときは、カラムで開いていた一番右のフォルダを表示する
+    // （そうしないと、カラム表示を始めたときのフォルダに戻ってしまう）
+    BOOL navigated = NO;
+    if (viewMode == AFViewModeColumn && mode != AFViewModeColumn && columnView != nil) {
+        NSString *deepest = [columnView deepestFolderPath];
+        viewMode = mode;
+        if (deepest != nil && ![deepest isEqualToString:currentPath]) {
+            [self showPath:deepest pushHistory:YES];   // ここで読み込みも始まる
+            navigated = YES;
+        }
     }
     viewMode = mode;
     [viewModeControl setSelectedSegment:mode];
@@ -551,12 +682,12 @@ static const CGFloat kStatusBarHeight = 22.0;
         [iconScrollView setFrame:[contentContainer bounds]];
         newView = iconScrollView;
         responder = iconView;
-        [self reloadCurrentFolder];
+        if (!navigated) [self reloadCurrentFolder];
     } else {
         [listScrollView setFrame:[contentContainer bounds]];
         newView = listScrollView;
         responder = listView;
-        [self reloadCurrentFolder];
+        if (!navigated) [self reloadCurrentFolder];
     }
 
     // 入れ物の中身を入れ替える
@@ -787,8 +918,16 @@ static const CGFloat kStatusBarHeight = 22.0;
         pendingRename = NO;
     }
     [self notifyChangedFolder:[result objectForKey:@"folder"]];
+    // 移動なら、移動元のフォルダも中身が減っている
+    NSEnumerator *e = [[result objectForKey:@"sourceFolders"] objectEnumerator];
+    NSString *sourceFolder;
+    while ((sourceFolder = [e nextObject]) != nil) {
+        [self notifyChangedFolder:sourceFolder];
+    }
     if ([errors count] > 0 && !windowClosed) {
-        [self showErrorMessage:AFLocalized(@"Some items couldn't be copied.")
+        BOOL moved = [[result objectForKey:@"move"] boolValue];
+        [self showErrorMessage:(moved ? AFLocalized(@"Some items couldn't be moved.")
+                                      : AFLocalized(@"Some items couldn't be copied."))
                    informative:[[errors valueForKey:@"lastPathComponent"] componentsJoinedByString:@", "]];
     }
     [self updateStatus];
@@ -879,11 +1018,281 @@ static const CGFloat kStatusBarHeight = 22.0;
     if (action == @selector(goBack:)) return historyIndex > 0;
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
-    if (action == @selector(openSelection:)) return [[self selectedEntries] count] > 0;
+    if (action == @selector(openSelection:) || action == @selector(toggleQuickLook:)) {
+        return [[self selectedEntries] count] > 0;
+    }
     if (action == @selector(selectViewMode:)) {
         [item setState:([item tag] == viewMode ? NSOnState : NSOffState)];
         return YES;
     }
+    return YES;
+}
+
+// ---------------------------------------------------------------------------
+// ドラッグ＆ドロップ（リスト・アイコン・サイドバー共通の判断と処理）
+
+NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
+{
+    NSPasteboard *pboard = [info draggingPasteboard];
+    if (![[pboard types] containsObject:NSFilenamesPboardType]) return [NSArray array];
+    id list = [pboard propertyListForType:NSFilenamesPboardType];
+    return [list isKindOfClass:[NSArray class]] ? list : [NSArray array];
+}
+
+// Finder と同じ決まり:
+//   同じボリュームの中 → 移動 / 別のボリュームへ → コピー
+//   option を押しながら → いつもコピー / ⌘を押しながら → いつも移動
+- (NSDragOperation)dragOperationForDrop:(id <NSDraggingInfo>)info toFolder:(NSString *)folder
+{
+    if (folder == nil) folder = [self targetFolder];
+    if (folder == nil) return NSDragOperationNone;
+    folder = [folder stringByStandardizingPath];
+
+    NSArray *paths = AFPathsFromDraggingInfo(info);
+    if ([paths count] == 0) return NSDragOperationNone;
+
+    BOOL allAlreadyThere = YES;
+    BOOL sameVolume = YES;
+    NSEnumerator *e = [paths objectEnumerator];
+    NSString *path;
+    while ((path = [e nextObject]) != nil) {
+        path = [path stringByStandardizingPath];
+        // フォルダを自分自身やその中へは落とせない
+        if ([folder isEqualToString:path] || [folder hasPrefix:[path stringByAppendingString:@"/"]]) {
+            return NSDragOperationNone;
+        }
+        if (![[path stringByDeletingLastPathComponent] isEqualToString:folder]) allAlreadyThere = NO;
+        if (![AFFileOperations path:path isOnSameVolumeAs:folder]) sameVolume = NO;
+    }
+
+    NSDragOperation mask = [info draggingSourceOperationMask];
+    BOOL canMove = (mask & (NSDragOperationMove | NSDragOperationGeneric)) != 0;
+    BOOL canCopy = (mask & NSDragOperationCopy) != 0;
+    BOOL move;
+    if (canMove && canCopy) {
+        move = sameVolume;
+    } else if (canMove) {
+        move = YES;         // ⌘ドラッグ
+    } else if (canCopy) {
+        move = NO;          // option ドラッグ
+    } else {
+        return NSDragOperationNone;
+    }
+    if (move) {
+        if (allAlreadyThere) return NSDragOperationNone;   // 同じ場所への移動は何もしない
+        return (mask & NSDragOperationMove) ? NSDragOperationMove : NSDragOperationGeneric;
+    }
+    return NSDragOperationCopy;
+}
+
+- (BOOL)performDrop:(id <NSDraggingInfo>)info toFolder:(NSString *)folder
+{
+    NSDragOperation operation = [self dragOperationForDrop:info toFolder:folder];
+    if (operation == NSDragOperationNone) return NO;
+    if (folder == nil) folder = [self targetFolder];
+    NSArray *paths = AFPathsFromDraggingInfo(info);
+    if (operation == NSDragOperationCopy) {
+        [statusField setStringValue:AFLocalized(@"Copying...")];
+        [AFFileOperations copyPaths:paths toFolder:folder duplicate:NO
+                             target:self selector:@selector(copyFinished:)];
+    } else {
+        [statusField setStringValue:AFLocalized(@"Moving...")];
+        [AFFileOperations movePaths:paths toFolder:folder
+                             target:self selector:@selector(copyFinished:)];
+    }
+    return YES;
+}
+
+// リスト表示: ドラッグ元
+- (BOOL)tableView:(NSTableView *)tableView writeRowsWithIndexes:(NSIndexSet *)rows toPasteboard:(NSPasteboard *)pboard
+{
+    NSMutableArray *paths = [NSMutableArray array];
+    NSUInteger index = [rows firstIndex];
+    while (index != NSNotFound) {
+        if (index < [entries count]) [paths addObject:[[entries objectAtIndex:index] path]];
+        index = [rows indexGreaterThanIndex:index];
+    }
+    if ([paths count] == 0) return NO;
+    [pboard declareTypes:[NSArray arrayWithObject:NSFilenamesPboardType] owner:nil];
+    [pboard setPropertyList:paths forType:NSFilenamesPboardType];
+    return YES;
+}
+
+// リスト表示: ドロップ先。フォルダの行の上ならそのフォルダ、それ以外は今のフォルダ
+- (NSDragOperation)tableView:(NSTableView *)tableView validateDrop:(id <NSDraggingInfo>)info
+                 proposedRow:(NSInteger)row proposedDropOperation:(NSTableViewDropOperation)operation
+{
+    if (operation == NSTableViewDropOn && row >= 0 && row < (NSInteger)[entries count]) {
+        AFFileEntry *entry = [entries objectAtIndex:row];
+        if ([entry isFolder]) {
+            NSDragOperation op = [self dragOperationForDrop:info toFolder:[entry path]];
+            if (op != NSDragOperationNone) return op;
+        }
+    }
+    // 表全体を落とし先にする（行の強調ではなく、表のまわりが強調される）
+    [tableView setDropRow:-1 dropOperation:NSTableViewDropOn];
+    return [self dragOperationForDrop:info toFolder:nil];
+}
+
+- (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id <NSDraggingInfo>)info
+              row:(NSInteger)row dropOperation:(NSTableViewDropOperation)operation
+{
+    NSString *folder = nil;
+    if (row >= 0 && row < (NSInteger)[entries count]) {
+        AFFileEntry *entry = [entries objectAtIndex:row];
+        if ([entry isFolder]) folder = [entry path];
+    }
+    return [self performDrop:info toFolder:folder];
+}
+
+// ---------------------------------------------------------------------------
+// Quick Look（スペースキー・⌘Y）
+
+- (NSArray *)quickLookURLs
+{
+    NSMutableArray *urls = [NSMutableArray array];
+    NSEnumerator *e = [[self selectedEntries] objectEnumerator];
+    AFFileEntry *entry;
+    while ((entry = [e nextObject]) != nil) {
+        [urls addObject:[NSURL fileURLWithPath:[entry path]]];
+    }
+    return urls;
+}
+
+- (IBAction)toggleQuickLook:(id)sender
+{
+    Class panelClass = AFQuickLookPanelClass();
+
+    // 10.6 以降: 公開 API。中身はデータソース（このコントローラ）から渡す
+    if (AFHasModernQuickLook()) {
+        id panel = AFVisibleModernQuickLookPanel();
+        if (panel != nil) {
+            [panel orderOut:nil];
+            return;
+        }
+        [quickLookURLs release];
+        quickLookURLs = [[self quickLookURLs] retain];
+        if ([quickLookURLs count] == 0) {
+            NSBeep();
+            return;
+        }
+        [[panelClass sharedPreviewPanel] makeKeyAndOrderFront:nil];
+        return;
+    }
+
+    NSArray *urls = [self quickLookURLs];
+
+    // 10.5: 非公開だった頃の API
+    if (panelClass != Nil && [panelClass instancesRespondToSelector:@selector(setURLs:currentIndex:preservingDisplayState:)]) {
+        id panel = [panelClass sharedPreviewPanel];
+        if ([panel isVisible]) {
+            [panel orderOut:nil];
+            return;
+        }
+        if ([urls count] == 0) {
+            NSBeep();
+            return;
+        }
+        [panel setURLs:urls currentIndex:0 preservingDisplayState:YES];
+        [panel makeKeyAndOrderFront:nil];
+        return;
+    }
+
+    // Tiger: AquaFinder の中のプレビューパネル。矢印キーは一覧の選択を動かし、
+    // パネルはそれを追いかける（quickLookSelectionChanged）
+    AFPreviewController *preview = [AFPreviewController sharedController];
+    if ([preview isVisible]) {
+        [preview close];
+        return;
+    }
+    [self showBuiltInPreview];
+}
+
+- (void)showBuiltInPreview
+{
+    NSArray *selected = [self selectedEntries];
+    if ([selected count] == 0) {
+        NSBeep();
+        return;
+    }
+    // 前後の画像を先に読んでおくための、表示順の一覧（カラム表示では選択中のものだけ）
+    NSArray *neighbors = (viewMode == AFViewModeColumn) ? selected : entries;
+    [[AFPreviewController sharedController] showEntry:[selected lastObject] neighbors:neighbors owner:self];
+}
+
+// 選択が変わったら、開いている Quick Look の中身も追いかける
+- (void)quickLookSelectionChanged
+{
+    AFPreviewController *preview = [AFPreviewController sharedController];
+    if ([preview isVisible] && [preview owner] == self) {
+        if ([[self selectedEntries] count] > 0) [self showBuiltInPreview];
+        return;
+    }
+    id panel = AFVisibleModernQuickLookPanel();
+    if (panel == nil || (id)[panel dataSource] != (id)self) return;
+    NSArray *urls = [self quickLookURLs];
+    if ([urls count] == 0) return;   // 何も選んでいないときは今の表示のまま
+    [quickLookURLs release];
+    quickLookURLs = [urls retain];
+    [panel reloadData];
+}
+
+- (void)iconViewSelectionDidChange:(id)view
+{
+    [self quickLookSelectionChanged];
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)note
+{
+    [self quickLookSelectionChanged];
+}
+
+// QLPreviewPanelController（10.6 以降。パネルがレスポンダチェーンから呼ぶ）
+- (BOOL)acceptsPreviewPanelControl:(id)panel
+{
+    return YES;
+}
+
+- (void)beginPreviewPanelControl:(id)panel
+{
+    if (quickLookURLs == nil) quickLookURLs = [[self quickLookURLs] retain];
+    [panel setDataSource:(id)self];
+    [panel setDelegate:(id)self];
+}
+
+- (void)endPreviewPanelControl:(id)panel
+{
+    [panel setDataSource:nil];
+    [panel setDelegate:nil];
+    [quickLookURLs release];
+    quickLookURLs = nil;
+}
+
+// QLPreviewPanelDataSource
+- (NSInteger)numberOfPreviewItemsInPreviewPanel:(id)panel
+{
+    return (NSInteger)[quickLookURLs count];
+}
+
+- (id)previewPanel:(id)panel previewItemAtIndex:(NSInteger)index
+{
+    if (index < 0 || index >= (NSInteger)[quickLookURLs count]) return nil;
+    return [quickLookURLs objectAtIndex:index];
+}
+
+// QLPreviewPanelDelegate: パネルが前にあっても、スペースで閉じ、矢印で選択を動かせるように
+- (BOOL)previewPanel:(id)panel handleEvent:(NSEvent *)event
+{
+    if ([event type] != NSKeyDown) return NO;
+    NSString *chars = [event charactersIgnoringModifiers];
+    if ([chars isEqualToString:@" "]) {
+        [panel orderOut:nil];
+        return YES;
+    }
+    NSView *view = (viewMode == AFViewModeIcon) ? (NSView *)iconView
+                 : (viewMode == AFViewModeList) ? (NSView *)listView : nil;
+    if (view == nil) return NO;
+    [view keyDown:event];
     return YES;
 }
 

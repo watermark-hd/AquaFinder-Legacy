@@ -17,10 +17,12 @@
     NSMutableArray *sources;    // まだコピーしていないパス
     NSString *folder;
     BOOL duplicate;
+    BOOL move;                  // YES なら移動（ドラッグ＆ドロップ）
     id target;
     SEL selector;
     NSMutableArray *createdPaths;
     NSMutableArray *failedPaths;
+    NSMutableSet *sourceFolders;  // 移動で中身が減ったフォルダ
     NSString *currentSource;
     NSString *currentDestination;
     FSFileOperationRef operation;
@@ -48,6 +50,7 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
     if (self) {
         createdPaths = [[NSMutableArray alloc] init];
         failedPaths = [[NSMutableArray alloc] init];
+        sourceFolders = [[NSMutableSet alloc] init];
     }
     return self;
 }
@@ -59,6 +62,7 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
     [target release];
     [createdPaths release];
     [failedPaths release];
+    [sourceFolders release];
     [currentSource release];
     [currentDestination release];
     [super dealloc];
@@ -67,6 +71,9 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
 - (NSString *)destinationNameFor:(NSString *)source
 {
     NSString *name = [source lastPathComponent];
+    if (move) {
+        return [AFFileOperations uniqueNameForName:name inFolder:folder];
+    }
     BOOL sameFolder = [[[source stringByDeletingLastPathComponent] stringByStandardizingPath]
                           isEqualToString:[folder stringByStandardizingPath]];
     if (duplicate || sameFolder) {
@@ -86,7 +93,8 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
 {
     if ([sources count] == 0) {
         NSDictionary *result = [NSDictionary dictionaryWithObjectsAndKeys:
-            createdPaths, @"paths", failedPaths, @"errors", folder, @"folder", nil];
+            createdPaths, @"paths", failedPaths, @"errors", folder, @"folder",
+            sourceFolders, @"sourceFolders", [NSNumber numberWithBool:move], @"move", nil];
         [target performSelector:selector withObject:result];
         [self release];   // copyPaths: で retain した分
         return;
@@ -106,9 +114,29 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
         return;
     }
 
+    // 移動で、もともとそのフォルダにあるものは何もしない
+    if (move && [[standardSource stringByDeletingLastPathComponent] isEqualToString:standardFolder]) {
+        [self startNext];
+        return;
+    }
+
     NSString *destName = [self destinationNameFor:currentSource];
     [currentDestination release];
     currentDestination = [[folder stringByAppendingPathComponent:destName] copy];
+
+    if (move) {
+        [sourceFolders addObject:[currentSource stringByDeletingLastPathComponent]];
+        // 同じボリュームの中なら rename() で一瞬で終わる
+        if (rename([currentSource fileSystemRepresentation], [currentDestination fileSystemRepresentation]) == 0) {
+            [self currentFinishedWithError:noErr];
+            return;
+        }
+        if (errno != EXDEV) {
+            [self currentFinishedWithError:(OSStatus)errno];
+            return;
+        }
+        // 別のボリュームへの移動（⌘ドラッグ）: OS にコピーしてから元を消してもらう
+    }
 
     // CFRunLoopGetMain は 10.5 から。ここは必ずメインスレッドなので Current で同じこと
     operation = FSFileOperationCreate(kCFAllocatorDefault);
@@ -117,9 +145,15 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
         FSFileOperationClientContext context;
         memset(&context, 0, sizeof(context));
         context.info = self;
-        status = FSPathCopyObjectAsync(operation, [currentSource fileSystemRepresentation],
-                                       [folder fileSystemRepresentation], (CFStringRef)destName,
-                                       kFSFileOperationDefaultOptions, AFCopyStatusCallback, 1.0, &context);
+        if (move) {
+            status = FSPathMoveObjectAsync(operation, [currentSource fileSystemRepresentation],
+                                           [folder fileSystemRepresentation], (CFStringRef)destName,
+                                           kFSFileOperationDefaultOptions, AFCopyStatusCallback, 1.0, &context);
+        } else {
+            status = FSPathCopyObjectAsync(operation, [currentSource fileSystemRepresentation],
+                                           [folder fileSystemRepresentation], (CFStringRef)destName,
+                                           kFSFileOperationDefaultOptions, AFCopyStatusCallback, 1.0, &context);
+        }
     }
     if (status != noErr) {
         [self currentFinishedWithError:status];
@@ -145,6 +179,17 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
 @end
 
 // ---------------------------------------------------------------------------
+
+// パスの文字列だけで、どのボリュームにあるかを決める（ディスクには触らない）。
+// /Volumes/名前/... ならそのボリューム、それ以外は起動ディスク。
+static NSString *AFVolumeRootForPath(NSString *path)
+{
+    NSArray *parts = [[path stringByStandardizingPath] pathComponents];
+    if ([parts count] >= 3 && [[parts objectAtIndex:1] isEqualToString:@"Volumes"]) {
+        return [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, 3)]];
+    }
+    return @"/";
+}
 
 @implementation AFFileOperations
 
@@ -267,6 +312,23 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
     job->target = [target retain];
     job->selector = selector;
     [job startNext];
+}
+
++ (void)movePaths:(NSArray *)paths toFolder:(NSString *)folder
+           target:(id)target selector:(SEL)selector
+{
+    AFCopyJob *job = [[AFCopyJob alloc] init];   // 全部終わったら自分で release する
+    job->sources = [paths mutableCopy];
+    job->folder = [folder copy];
+    job->move = YES;
+    job->target = [target retain];
+    job->selector = selector;
+    [job startNext];
+}
+
++ (BOOL)path:(NSString *)path isOnSameVolumeAs:(NSString *)otherPath
+{
+    return [AFVolumeRootForPath(path) isEqualToString:AFVolumeRootForPath(otherPath)];
 }
 
 + (void)writePathsToPasteboard:(NSArray *)paths

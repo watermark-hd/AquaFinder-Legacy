@@ -29,6 +29,9 @@
 "untitled folder" = "名称未設定フォルダ";
 "%@ copy" = "%@ のコピー";
 "Copying..." = "コピー中…";
+"Moving..." = "移動中…";
+"Some items couldn't be moved." = "一部の項目を移動できませんでした。";
+"Quick Look" = "クイックルック";
 "New name:" = "新しい名前:";
 "OK" = "OK";
 "Cancel" = "キャンセル";

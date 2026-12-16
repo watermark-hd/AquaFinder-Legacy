@@ -6,6 +6,7 @@
 @class AFSidebarController;
 @class AFColumnViewController;
 @class AFIconView;
+@class AFIconLoadRequest;
 
 // 表示モード（ツールバーのボタンの並びと、表示メニューの ⌘1〜⌘3 の順）
 enum {
@@ -46,6 +47,8 @@ enum {
     NSString *sortKey;          // リスト表示の並べ替え: "name" / "date" / "size" / "kind"
     BOOL sortAscending;
     AFColumnViewController *columnView;     // カラム表示に切り替えたときに作る
+    AFIconLoadRequest *iconRequest; // 本物のアイコンを裏で作っている最中の依頼
+    NSArray *quickLookURLs;         // Quick Look に見せている項目（10.6 以降）
 }
 
 - (id)initWithPath:(NSString *)path;
@@ -66,6 +69,7 @@ enum {
 - (IBAction)duplicateSelection:(id)sender;
 - (IBAction)moveSelectionToTrash:(id)sender;
 - (IBAction)getInfo:(id)sender;
+- (IBAction)toggleQuickLook:(id)sender;     // スペースキー・⌘Y
 - (IBAction)copy:(id)sender;
 - (IBAction)paste:(id)sender;     // メニュー項目の tag が表示モード
 

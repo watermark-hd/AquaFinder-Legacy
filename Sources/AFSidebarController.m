@@ -2,6 +2,7 @@
 
 #import "AFSidebarController.h"
 #import "AFIconTextCell.h"
+#import "AFDragDrop.h"
 #include <dirent.h>
 #include <sys/param.h>
 #include <sys/mount.h>
@@ -153,6 +154,8 @@ static NSColor *AFSidebarBackgroundColor(void)
         [tableView setFocusRingType:NSFocusRingTypeNone];
         [tableView setDataSource:(id)self];
         [tableView setDelegate:(id)self];
+        // ファイルをボリュームや場所の上に落とせるようにする
+        [tableView registerForDraggedTypes:[NSArray arrayWithObject:NSFilenamesPboardType]];
         [scrollView setDocumentView:tableView];
         [scrollView setDrawsBackground:YES];
         [scrollView setBackgroundColor:AFSidebarBackgroundColor()];
@@ -390,6 +393,29 @@ static NSColor *AFSidebarBackgroundColor(void)
     if (!item->isHeader && item->path != nil) {
         [delegate sidebar:self didSelectPath:item->path];
     }
+}
+
+// ---------------------------------------------------------------------------
+// ドロップ先（ボリュームや「場所」の行の上に落とす）
+
+- (NSDragOperation)tableView:(NSTableView *)aTableView validateDrop:(id <NSDraggingInfo>)info
+                 proposedRow:(NSInteger)row proposedDropOperation:(NSTableViewDropOperation)operation
+{
+    if (row < 0 || row >= (NSInteger)[items count] || operation != NSTableViewDropOn) {
+        return NSDragOperationNone;   // 行と行のあいだ（並べ替え）は受け付けない
+    }
+    AFSidebarItem *item = [items objectAtIndex:row];
+    if (item->isHeader || item->path == nil) return NSDragOperationNone;
+    return [delegate dragOperationForDrop:info toFolder:item->path];
+}
+
+- (BOOL)tableView:(NSTableView *)aTableView acceptDrop:(id <NSDraggingInfo>)info
+              row:(NSInteger)row dropOperation:(NSTableViewDropOperation)operation
+{
+    if (row < 0 || row >= (NSInteger)[items count]) return NO;
+    AFSidebarItem *item = [items objectAtIndex:row];
+    if (item->isHeader || item->path == nil) return NO;
+    return [delegate performDrop:info toFolder:item->path];
 }
 
 @end

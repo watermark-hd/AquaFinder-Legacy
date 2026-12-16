@@ -2,6 +2,7 @@
 
 #import "AFIconView.h"
 #import "AFFileEntry.h"
+#import "AFDragDrop.h"
 
 static const CGFloat kCellWidth = 104.0;
 static const CGFloat kCellHeight = 104.0;
@@ -30,7 +31,21 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
 - (NSRect)cellRectAtIndex:(NSUInteger)index;
 - (NSUInteger)indexAtPoint:(NSPoint)point;
 - (void)scrollIndexToVisible:(NSUInteger)index;
+- (void)selectionChanged;
 @end
+
+// アイコンを描く。Tiger の NSImage には respectFlipped: が無いので、描き先が
+// 上下反転しているかどうかを自分で合わせる。
+static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat fraction)
+{
+    if ([image respondsToSelector:@selector(drawInRect:fromRect:operation:fraction:respectFlipped:hints:)]) {
+        [image drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver
+                 fraction:fraction respectFlipped:YES hints:nil];
+    } else {
+        [image setFlipped:flippedContext];
+        [image drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:fraction];
+    }
+}
 
 @implementation AFIconView
 
@@ -41,13 +56,17 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
         entries = [[NSArray alloc] init];
         selection = [[NSMutableIndexSet alloc] init];
         anchorIndex = NSNotFound;
+        dropIndex = NSNotFound;
+        clickedIndex = NSNotFound;
         columns = 1;
+        [self registerForDraggedTypes:[NSArray arrayWithObject:NSFilenamesPboardType]];
     }
     return self;
 }
 
 - (void)dealloc
 {
+    [mouseDownEvent release];
     [entries release];
     [selection release];
     [super dealloc];
@@ -57,6 +76,18 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)isOpaque { return YES; }
 
+- (void)setDelegate:(id)aDelegate
+{
+    delegate = aDelegate;
+}
+
+- (void)selectionChanged
+{
+    if ([delegate respondsToSelector:@selector(iconViewSelectionDidChange:)]) {
+        [delegate iconViewSelectionDidChange:self];
+    }
+}
+
 - (void)setEntries:(NSArray *)newEntries
 {
     if (newEntries != entries) {
@@ -65,6 +96,7 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
     }
     [selection removeAllIndexes];
     anchorIndex = NSNotFound;
+    dropIndex = NSNotFound;
     [self recalculateLayout];
     [self scrollPoint:NSZeroPoint];
     [self setNeedsDisplay:YES];
@@ -181,20 +213,16 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
         BOOL selected = [selection containsIndex:i];
         NSRect iconRect = [self iconRectInCell:cell];
 
-        // 選択中: アイコンの後ろに薄いグレーの角丸
-        if (selected) {
+        // 選択中: アイコンの後ろに薄いグレーの角丸。ドラッグの落とし先は濃いめ
+        if (i == dropIndex) {
+            [[NSColor colorWithCalibratedWhite:0.0 alpha:0.28] set];
+            [AFRoundedRectPath(NSInsetRect(iconRect, -4, -4), 5) fill];
+        } else if (selected) {
             [[NSColor colorWithCalibratedWhite:0.0 alpha:0.12] set];
             [AFRoundedRectPath(NSInsetRect(iconRect, -4, -4), 5) fill];
         }
 
-        NSImage *image = [entry largeIcon];
-        if ([image respondsToSelector:@selector(drawInRect:fromRect:operation:fraction:respectFlipped:hints:)]) {
-            [image drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositeSourceOver
-                     fraction:1.0 respectFlipped:YES hints:nil];
-        } else {
-            [image setFlipped:YES];
-            [image drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
-        }
+        AFDrawIcon([entry largeIcon], iconRect, YES, 1.0);
 
         // 名前（最大2行）
         NSColor *textColor = selected ? [NSColor whiteColor] : [NSColor blackColor];
@@ -248,6 +276,11 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
     NSUInteger index = [self indexAtPoint:point];
     NSUInteger mods = [event modifierFlags];
 
+    [mouseDownEvent release];
+    mouseDownEvent = nil;
+    clickedIndex = NSNotFound;
+    dragStarted = NO;
+
     if (index == NSNotFound) {
         // 何もないところをクリック: 選択解除（⌘/shift を押していなければ）
         if (!(mods & (NSCommandKeyMask | NSShiftKeyMask))) {
@@ -278,7 +311,152 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
             [NSApp sendAction:@selector(openSelection:) to:nil from:self];
             return;
         }
+        // ここからドラッグが始まるかもしれない
+        mouseDownEvent = [event retain];
+        clickedIndex = index;
     }
+    [self setNeedsDisplay:YES];
+    [self selectionChanged];
+}
+
+- (void)mouseUp:(NSEvent *)event
+{
+    // 複数選んでいる中の1つを（ドラッグせずに）クリックしたら、それだけを選ぶ（Finder と同じ）
+    if (mouseDownEvent != nil && !dragStarted && clickedIndex != NSNotFound && [selection count] > 1) {
+        [selection removeAllIndexes];
+        [selection addIndex:clickedIndex];
+        [self setNeedsDisplay:YES];
+        [self selectionChanged];
+    }
+    [mouseDownEvent release];
+    mouseDownEvent = nil;
+    clickedIndex = NSNotFound;
+}
+
+// ---------------------------------------------------------------------------
+// ドラッグ元
+
+- (void)mouseDragged:(NSEvent *)event
+{
+    if (mouseDownEvent == nil || dragStarted) return;
+    NSPoint start = [mouseDownEvent locationInWindow];
+    NSPoint now = [event locationInWindow];
+    if (fabs(now.x - start.x) < 4 && fabs(now.y - start.y) < 4) return;
+    dragStarted = YES;
+
+    NSArray *selected = [self selectedEntries];
+    if ([selected count] == 0) return;
+
+    // ドラッグの絵: 見えている選択中のアイコンを半透明で並べたもの
+    NSRect visible = [self visibleRect];
+    NSRect bounds = NSZeroRect;
+    NSUInteger index = [selection firstIndex];
+    while (index != NSNotFound) {
+        NSRect iconRect = [self iconRectInCell:[self cellRectAtIndex:index]];
+        if (NSIntersectsRect(iconRect, visible)) {
+            bounds = NSIsEmptyRect(bounds) ? iconRect : NSUnionRect(bounds, iconRect);
+        }
+        index = [selection indexGreaterThanIndex:index];
+    }
+    if (NSIsEmptyRect(bounds)) {
+        bounds = [self iconRectInCell:[self cellRectAtIndex:clickedIndex]];
+    }
+    NSImage *dragImage = [[[NSImage alloc] initWithSize:bounds.size] autorelease];
+    [dragImage lockFocus];
+    index = [selection firstIndex];
+    while (index != NSNotFound) {
+        NSRect iconRect = [self iconRectInCell:[self cellRectAtIndex:index]];
+        if (NSIntersectsRect(iconRect, bounds)) {
+            // 画像の中は上下が反転していない座標
+            NSRect r = NSMakeRect(iconRect.origin.x - bounds.origin.x,
+                                  NSMaxY(bounds) - NSMaxY(iconRect),
+                                  iconRect.size.width, iconRect.size.height);
+            AFDrawIcon([[entries objectAtIndex:index] largeIcon], r, NO, 0.6);
+        }
+        index = [selection indexGreaterThanIndex:index];
+    }
+    [dragImage unlockFocus];
+
+    NSPasteboard *pboard = [NSPasteboard pasteboardWithName:NSDragPboard];
+    [pboard declareTypes:[NSArray arrayWithObject:NSFilenamesPboardType] owner:nil];
+    [pboard setPropertyList:[selected valueForKey:@"path"] forType:NSFilenamesPboardType];
+
+    // 上下反転したビューでは、絵の左下の点を渡す
+    NSPoint origin = NSMakePoint(bounds.origin.x, NSMaxY(bounds));
+    NSEvent *downEvent = [[mouseDownEvent retain] autorelease];
+    [self dragImage:dragImage at:origin offset:NSZeroSize event:downEvent
+         pasteboard:pboard source:self slideBack:YES];
+    [mouseDownEvent release];
+    mouseDownEvent = nil;
+}
+
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)isLocal
+{
+    return AFDragSourceOperations;
+}
+
+// ---------------------------------------------------------------------------
+// ドロップ先
+
+- (NSString *)dropFolderAtPoint:(NSPoint)windowPoint info:(id <NSDraggingInfo>)info
+                       operation:(NSDragOperation *)operation index:(NSUInteger *)outIndex
+{
+    NSPoint point = [self convertPoint:windowPoint fromView:nil];
+    NSUInteger index = [self indexAtPoint:point];
+    *outIndex = NSNotFound;
+    if (index != NSNotFound) {
+        AFFileEntry *entry = [entries objectAtIndex:index];
+        if ([entry isFolder]) {
+            NSDragOperation op = [delegate dragOperationForDrop:info toFolder:[entry path]];
+            if (op != NSDragOperationNone) {
+                *outIndex = index;
+                *operation = op;
+                return [entry path];
+            }
+        }
+    }
+    // フォルダの上でなければ、今のフォルダに落とす
+    *operation = [delegate dragOperationForDrop:info toFolder:nil];
+    return nil;
+}
+
+- (NSDragOperation)draggingUpdated:(id <NSDraggingInfo>)info
+{
+    NSDragOperation op = NSDragOperationNone;
+    NSUInteger index;
+    [self dropFolderAtPoint:[info draggingLocation] info:info operation:&op index:&index];
+    if (index != dropIndex) {
+        dropIndex = index;
+        [self setNeedsDisplay:YES];
+    }
+    return op;
+}
+
+- (NSDragOperation)draggingEntered:(id <NSDraggingInfo>)info
+{
+    return [self draggingUpdated:info];
+}
+
+- (void)draggingExited:(id <NSDraggingInfo>)info
+{
+    dropIndex = NSNotFound;
+    [self setNeedsDisplay:YES];
+}
+
+- (BOOL)performDragOperation:(id <NSDraggingInfo>)info
+{
+    NSDragOperation op = NSDragOperationNone;
+    NSUInteger index;
+    NSString *folder = [self dropFolderAtPoint:[info draggingLocation] info:info operation:&op index:&index];
+    dropIndex = NSNotFound;
+    [self setNeedsDisplay:YES];
+    if (op == NSDragOperationNone) return NO;
+    return [delegate performDrop:info toFolder:folder];
+}
+
+- (void)concludeDragOperation:(id <NSDraggingInfo>)info
+{
+    dropIndex = NSNotFound;
     [self setNeedsDisplay:YES];
 }
 
@@ -299,6 +477,11 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
 
     if (c == NSDownArrowFunctionKey && mods == NSCommandKeyMask) {
         [NSApp sendAction:@selector(openSelection:) to:nil from:self];
+        return;
+    }
+    if (c == ' ' && mods == 0) {
+        // スペースで Quick Look
+        [NSApp sendAction:@selector(toggleQuickLook:) to:nil from:self];
         return;
     }
     if ((c == '\r' || c == 3) && mods == 0) {
@@ -335,6 +518,7 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
     anchorIndex = (NSUInteger)next;
     [self scrollIndexToVisible:(NSUInteger)next];
     [self setNeedsDisplay:YES];
+    [self selectionChanged];
 }
 
 - (void)scrollIndexToVisible:(NSUInteger)index
@@ -342,10 +526,18 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
     [self scrollRectToVisible:NSInsetRect([self cellRectAtIndex:index], 0, -4)];
 }
 
+- (void)scrollSelectionToVisible
+{
+    if ([selection count] > 0) {
+        [self scrollIndexToVisible:[selection firstIndex]];
+    }
+}
+
 - (void)selectAll:(id)sender
 {
     [selection addIndexesInRange:NSMakeRange(0, [entries count])];
     [self setNeedsDisplay:YES];
+    [self selectionChanged];
 }
 
 @end
