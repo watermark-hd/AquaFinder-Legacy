@@ -75,6 +75,13 @@
     [delegate columnViewDidChange:self];
 }
 
+- (void)refreshFolder:(NSString *)path
+{
+    if ([listings objectForKey:path] == nil) return;   // 表示していないフォルダ
+    [listings removeObjectForKey:path];
+    [self startLoadingPath:path];
+}
+
 - (void)reload
 {
     if (rootPath == nil) return;

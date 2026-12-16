@@ -39,6 +39,9 @@
 - (NSUInteger)deepestFolderItemCount;
 - (unsigned long long)deepestFolderFreeBytes;
 
+// そのフォルダだけ読み直す（ファイル操作のあと）
+- (void)refreshFolder:(NSString *)path;
+
 // 読み込み済みの中身を捨てて、今の選択を保ったまま読み直す
 - (void)reload;
 

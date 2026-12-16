@@ -152,6 +152,30 @@ static BOOL AFExtensionIsPackage(NSString *extension)
     return [name compare:[other name] options:(NSCaseInsensitiveSearch | NSNumericSearch)];
 }
 
+- (NSComparisonResult)compareByDate:(AFFileEntry *)other
+{
+    NSComparisonResult result = [modificationDate compare:[other modificationDate]];
+    return result != NSOrderedSame ? result : [self compareByName:other];
+}
+
+- (NSComparisonResult)compareBySize:(AFFileEntry *)other
+{
+    BOOL selfFolder = [self isFolder], otherFolder = [other isFolder];
+    if (selfFolder != otherFolder) {
+        return selfFolder ? NSOrderedAscending : NSOrderedDescending;
+    }
+    if (!selfFolder && size != [other size]) {
+        return size < [other size] ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return [self compareByName:other];
+}
+
+- (NSComparisonResult)compareByKind:(AFFileEntry *)other
+{
+    NSComparisonResult result = [[self kind] compare:[other kind] options:NSCaseInsensitiveSearch];
+    return result != NSOrderedSame ? result : [self compareByName:other];
+}
+
 @end
 
 NSArray *AFEntriesWithLocalizedNames(NSArray *entries, NSString *parentPath)
@@ -170,4 +194,18 @@ NSArray *AFEntriesWithLocalizedNames(NSArray *entries, NSString *parentPath)
         }
     }
     return [entries sortedArrayUsingSelector:@selector(compareByName:)];
+}
+
+NSArray *AFSortEntries(NSArray *entries, NSString *key, BOOL ascending)
+{
+    SEL selector = @selector(compareByName:);
+    if ([key isEqualToString:@"date"]) selector = @selector(compareByDate:);
+    else if ([key isEqualToString:@"size"]) selector = @selector(compareBySize:);
+    else if ([key isEqualToString:@"kind"]) selector = @selector(compareByKind:);
+
+    NSArray *sorted = [entries sortedArrayUsingSelector:selector];
+    if (ascending) {
+        return sorted;
+    }
+    return [[sorted reverseObjectEnumerator] allObjects];
 }

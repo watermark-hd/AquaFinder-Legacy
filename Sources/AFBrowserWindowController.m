@@ -8,6 +8,9 @@
 #import "AFIconTextCell.h"
 #import "AFColumnViewController.h"
 #import "AFIconView.h"
+#import "AFFileOperations.h"
+#import "AFRenameSheet.h"
+#import "AFInfoPanelController.h"
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
 static NSString * const kViewModeItemID = @"AFViewModeItem";
@@ -35,6 +38,11 @@ static const CGFloat kStatusBarHeight = 22.0;
             [NSApp sendAction:@selector(openSelection:) to:nil from:self];
             return;
         }
+        if ((c == '\r' || c == 3) && mods == 0) {
+            // Return で名称変更（Finder と同じ）
+            [NSApp sendAction:@selector(renameSelection:) to:nil from:self];
+            return;
+        }
     }
     [super keyDown:event];
 }
@@ -52,6 +60,8 @@ static const CGFloat kStatusBarHeight = 22.0;
 - (void)updateNavigationControl;
 - (NSArray *)selectedEntries;
 - (void)setViewMode:(int)mode;
+- (void)applySort;
+- (void)updateSortIndicator;
 @end
 
 @implementation AFBrowserWindowController
@@ -75,7 +85,12 @@ static const CGFloat kStatusBarHeight = 22.0;
         entries = [[NSArray alloc] init];
 
         [window setDelegate:(id)self];
+        // どこかでファイル操作があったら、そのフォルダを表示していれば読み直す
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(folderContentsChanged:)
+                                                     name:AFFolderContentsChangedNotification object:nil];
         viewMode = AFViewModeList;
+        sortKey = [@"name" retain];
+        sortAscending = YES;
         [self buildToolbar];
         [self buildContent];
         [window center];
@@ -91,10 +106,13 @@ static const CGFloat kStatusBarHeight = 22.0;
 
 - (void)dealloc
 {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [pendingSelectPath release];
     [sidebar setDelegate:nil];
     [listView setDataSource:nil];
     [listView setDelegate:nil];
     [currentPath release];
+    [sortKey release];
     [history release];
     [entries release];
     [sidebar release];
@@ -248,7 +266,7 @@ static const CGFloat kStatusBarHeight = 22.0;
         [[column headerCell] setStringValue:[spec objectAtIndex:1]];
         [column setWidth:[[spec objectAtIndex:2] floatValue]];
         [column setMinWidth:40];
-        [column setEditable:NO];
+        [column setEditable:[identifier isEqualToString:@"name"]];
         if ([identifier isEqualToString:@"name"]) {
             AFIconTextCell *cell = [[AFIconTextCell alloc] initTextCell:@""];
             [cell setLineBreakMode:NSLineBreakByTruncatingMiddle];
@@ -285,6 +303,7 @@ static const CGFloat kStatusBarHeight = 22.0;
     [listView setDelegate:(id)self];
     [listView setTarget:self];
     [listView setDoubleAction:@selector(openSelection:)];
+    [self updateSortIndicator];
     [listScroll setDocumentView:listView];
 
     listScrollView = listScroll;   // init で作った分の参照をそのまま持つ
@@ -413,7 +432,8 @@ static const CGFloat kStatusBarHeight = 22.0;
     }
 
     [entries release];
-    entries = [AFEntriesWithLocalizedNames([listing entries], [listing path]) retain];
+    entries = [AFSortEntries(AFEntriesWithLocalizedNames([listing entries], [listing path]),
+                             sortKey, sortAscending) retain];
     freeBytes = [listing freeBytes];
     [listView reloadData];
 
@@ -428,6 +448,26 @@ static const CGFloat kStatusBarHeight = 22.0;
     [listView selectRowIndexes:rows byExtendingSelection:NO];
     [iconView setEntries:entries];
     [iconView selectEntriesWithPaths:selectedPaths];
+
+    // 新規フォルダや名称変更のあと: その項目を選んで見える位置へ
+    if (pendingSelectPath != nil) {
+        NSUInteger count2 = [entries count];
+        NSUInteger j;
+        for (j = 0; j < count2; j++) {
+            if ([[[entries objectAtIndex:j] path] isEqualToString:pendingSelectPath]) {
+                [listView selectRowIndexes:[NSIndexSet indexSetWithIndex:j] byExtendingSelection:NO];
+                [listView scrollRowToVisible:j];
+                [iconView selectEntriesWithPaths:[NSSet setWithObject:pendingSelectPath]];
+                if (pendingRename) {
+                    [self performSelector:@selector(renameSelection:) withObject:nil afterDelay:0];
+                }
+                break;
+            }
+        }
+        [pendingSelectPath release];
+        pendingSelectPath = nil;
+        pendingRename = NO;
+    }
 
     if (![listing succeeded]) {
         [statusField setStringValue:AFLocalized(@"The folder can't be opened.")];
@@ -475,6 +515,7 @@ static const CGFloat kStatusBarHeight = 22.0;
 - (void)windowWillClose:(NSNotification *)note
 {
     windowClosed = YES;
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AFFolderContentsChangedNotification object:nil];
     [columnView invalidate];
 }
 
@@ -605,6 +646,205 @@ static const CGFloat kStatusBarHeight = 22.0;
     return result;
 }
 
+// ---------------------------------------------------------------------------
+// ファイル操作
+
+// 新しい項目を作る・貼り付ける先のフォルダ
+- (NSString *)targetFolder
+{
+    if (viewMode == AFViewModeColumn && columnView != nil) {
+        NSString *folder = [columnView deepestFolderPath];
+        if (folder != nil) return folder;
+    }
+    return currentPath;
+}
+
+- (void)showErrorMessage:(NSString *)message informative:(NSString *)info
+{
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText:message];
+    if (info != nil) [alert setInformativeText:info];
+    [alert addButtonWithTitle:AFLocalized(@"OK")];
+    [alert beginSheetModalForWindow:[self window] modalDelegate:nil didEndSelector:NULL contextInfo:NULL];
+}
+
+- (void)notifyChangedFolder:(NSString *)folder
+{
+    [[NSNotificationCenter defaultCenter] postNotificationName:AFFolderContentsChangedNotification object:folder];
+}
+
+- (void)folderContentsChanged:(NSNotification *)note
+{
+    NSString *folder = [[note object] stringByStandardizingPath];
+    if (windowClosed || folder == nil) return;
+    if (viewMode == AFViewModeColumn) {
+        [pendingSelectPath release];   // カラム表示では使わない
+        pendingSelectPath = nil;
+        pendingRename = NO;
+        [columnView refreshFolder:folder];
+    } else if ([folder isEqualToString:currentPath]) {
+        [self reloadCurrentFolder];
+    }
+}
+
+- (IBAction)newFolder:(id)sender
+{
+    NSString *folder = [self targetFolder];
+    NSString *message = nil;
+    NSString *created = [AFFileOperations createNewFolderIn:folder errorMessage:&message];
+    if (created == nil) {
+        [self showErrorMessage:AFLocalized(@"The folder couldn't be created.") informative:message];
+        return;
+    }
+    // 読み込み直したら、新しいフォルダを選んで名前の編集を始める（Finder と同じ）
+    [pendingSelectPath release];
+    pendingSelectPath = [created copy];
+    pendingRename = (viewMode != AFViewModeColumn);
+    [self notifyChangedFolder:folder];
+}
+
+- (IBAction)renameSelection:(id)sender
+{
+    NSArray *selected = [self selectedEntries];
+    if ([selected count] != 1) {
+        NSBeep();
+        return;
+    }
+    AFFileEntry *entry = [selected objectAtIndex:0];
+    if (viewMode == AFViewModeList) {
+        // リスト表示: 行の中でそのまま編集する
+        NSInteger row = [listView selectedRow];
+        NSInteger column = [listView columnWithIdentifier:@"name"];
+        if (row >= 0 && column >= 0) {
+            allowInlineEdit = YES;
+            [listView editColumn:column row:row withEvent:nil select:YES];
+            allowInlineEdit = NO;
+            // 拡張子より前だけを選ぶ
+            NSText *editor = [listView currentEditor];
+            NSString *name = [[entry path] lastPathComponent];
+            NSString *extension = [name pathExtension];
+            if (editor != nil && [extension length] > 0 && [extension length] < [name length] - 1) {
+                [editor setSelectedRange:NSMakeRange(0, [name length] - [extension length] - 1)];
+            }
+        }
+        return;
+    }
+    [AFRenameSheet beginWithName:[[entry path] lastPathComponent] forWindow:[self window]
+                          target:self selector:@selector(renameSheetDidEnd:context:) context:[entry path]];
+}
+
+- (void)renameEntryAtPath:(NSString *)oldPath toName:(NSString *)newName
+{
+    NSString *message = nil;
+    NSString *newPath = [AFFileOperations renamePath:oldPath toName:newName errorMessage:&message];
+    if (newPath == nil) {
+        [self showErrorMessage:AFLocalized(@"The name can't be changed.") informative:message];
+        return;
+    }
+    [pendingSelectPath release];
+    pendingSelectPath = [newPath copy];
+    pendingRename = NO;
+    [self notifyChangedFolder:[oldPath stringByDeletingLastPathComponent]];
+}
+
+- (void)renameSheetDidEnd:(NSString *)newName context:(id)oldPath
+{
+    [self renameEntryAtPath:oldPath toName:newName];
+}
+
+- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)column row:(NSInteger)row
+{
+    return allowInlineEdit && [[column identifier] isEqualToString:@"name"];
+}
+
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)value
+   forTableColumn:(NSTableColumn *)column row:(NSInteger)row
+{
+    if (row < 0 || row >= (NSInteger)[entries count]) return;
+    AFFileEntry *entry = [entries objectAtIndex:row];
+    // 表示名（「デスクトップ」など）のまま確定したときは何もしない
+    if ([value isEqualToString:[entry name]] || [value isEqualToString:[[entry path] lastPathComponent]]) return;
+    [self renameEntryAtPath:[entry path] toName:value];
+}
+
+- (IBAction)duplicateSelection:(id)sender
+{
+    NSArray *selected = [self selectedEntries];
+    if ([selected count] == 0) return;
+    NSString *folder = [[[selected objectAtIndex:0] path] stringByDeletingLastPathComponent];
+    [statusField setStringValue:AFLocalized(@"Copying...")];
+    [AFFileOperations copyPaths:[selected valueForKey:@"path"] toFolder:folder duplicate:YES
+                         target:self selector:@selector(copyFinished:)];
+}
+
+- (void)copyFinished:(NSDictionary *)result
+{
+    NSArray *created = [result objectForKey:@"paths"];
+    NSArray *errors = [result objectForKey:@"errors"];
+    if ([created count] > 0) {
+        [pendingSelectPath release];
+        pendingSelectPath = [[created lastObject] copy];
+        pendingRename = NO;
+    }
+    [self notifyChangedFolder:[result objectForKey:@"folder"]];
+    if ([errors count] > 0 && !windowClosed) {
+        [self showErrorMessage:AFLocalized(@"Some items couldn't be copied.")
+                   informative:[[errors valueForKey:@"lastPathComponent"] componentsJoinedByString:@", "]];
+    }
+    [self updateStatus];
+}
+
+- (IBAction)moveSelectionToTrash:(id)sender
+{
+    NSArray *selected = [self selectedEntries];
+    if ([selected count] == 0) return;
+    NSArray *paths = [selected valueForKey:@"path"];
+    if ([AFFileOperations moveToTrash:paths]) {
+        NSMutableSet *folders = [NSMutableSet set];
+        NSEnumerator *e = [paths objectEnumerator];
+        NSString *p;
+        while ((p = [e nextObject]) != nil) {
+            [folders addObject:[p stringByDeletingLastPathComponent]];
+        }
+        e = [folders objectEnumerator];
+        while ((p = [e nextObject]) != nil) {
+            [self notifyChangedFolder:p];
+        }
+    }
+}
+
+- (IBAction)getInfo:(id)sender
+{
+    NSArray *selected = [self selectedEntries];
+    if ([selected count] == 0) {
+        // 何も選んでいなければ、今のフォルダの情報（Finder と同じ）
+        [AFInfoPanelController showInfoForPath:[self targetFolder]];
+        return;
+    }
+    // たくさん選んでいるときに大量のパネルが開かないよう、10個まで
+    NSUInteger count = [selected count] < 10 ? [selected count] : 10;
+    NSUInteger i;
+    for (i = 0; i < count; i++) {
+        [AFInfoPanelController showInfoForPath:[[selected objectAtIndex:i] path]];
+    }
+}
+
+- (IBAction)copy:(id)sender
+{
+    NSArray *selected = [self selectedEntries];
+    if ([selected count] == 0) return;
+    [AFFileOperations writePathsToPasteboard:[selected valueForKey:@"path"]];
+}
+
+- (IBAction)paste:(id)sender
+{
+    NSArray *paths = [AFFileOperations pathsFromPasteboard];
+    if ([paths count] == 0) return;
+    [statusField setStringValue:AFLocalized(@"Copying...")];
+    [AFFileOperations copyPaths:paths toFolder:[self targetFolder] duplicate:NO
+                         target:self selector:@selector(copyFinished:)];
+}
+
 - (IBAction)openSelection:(id)sender
 {
     NSArray *selected = [self selectedEntries];
@@ -630,6 +870,12 @@ static const CGFloat kStatusBarHeight = 22.0;
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
     SEL action = [item action];
+    if (action == @selector(renameSelection:)) return [[self selectedEntries] count] == 1;
+    if (action == @selector(duplicateSelection:) || action == @selector(moveSelectionToTrash:)
+        || action == @selector(copy:)) {
+        return [[self selectedEntries] count] > 0;
+    }
+    if (action == @selector(paste:)) return [[AFFileOperations pathsFromPasteboard] count] > 0;
     if (action == @selector(goBack:)) return historyIndex > 0;
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
@@ -666,6 +912,60 @@ static const CGFloat kStatusBarHeight = 22.0;
         return [entry kind];
     }
     return nil;
+}
+
+// ---------------------------------------------------------------------------
+// 並べ替え（リスト表示の列見出しをクリック。もう一度クリックで逆順）
+
+- (void)tableView:(NSTableView *)tableView didClickTableColumn:(NSTableColumn *)column
+{
+    NSString *key = [column identifier];
+    if ([key isEqualToString:sortKey]) {
+        sortAscending = !sortAscending;
+    } else {
+        [sortKey release];
+        sortKey = [key copy];
+        // 日付とサイズは新しい順・大きい順から（Finder と同じ）
+        sortAscending = !([key isEqualToString:@"date"] || [key isEqualToString:@"size"]);
+    }
+    [self applySort];
+}
+
+- (void)applySort
+{
+    NSArray *selected = [self selectedEntries];
+    NSArray *sorted = AFSortEntries(entries, sortKey, sortAscending);
+    [entries release];
+    entries = [sorted retain];
+    [listView reloadData];
+
+    // 並べ替えても、選んでいた項目は選んだままにする
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+    NSEnumerator *e = [selected objectEnumerator];
+    id entry;
+    while ((entry = [e nextObject]) != nil) {
+        NSUInteger index = [entries indexOfObjectIdenticalTo:entry];
+        if (index != NSNotFound) [rows addIndex:index];
+    }
+    [listView selectRowIndexes:rows byExtendingSelection:NO];
+    [iconView setEntries:entries];
+    [iconView selectEntriesWithPaths:[NSSet setWithArray:[selected valueForKey:@"path"]]];
+    [self updateSortIndicator];
+}
+
+- (void)updateSortIndicator
+{
+    NSEnumerator *e = [[listView tableColumns] objectEnumerator];
+    NSTableColumn *column;
+    while ((column = [e nextObject]) != nil) {
+        if ([[column identifier] isEqualToString:sortKey]) {
+            NSString *imageName = sortAscending ? @"NSAscendingSortIndicator" : @"NSDescendingSortIndicator";
+            [listView setIndicatorImage:[NSImage imageNamed:imageName] inTableColumn:column];
+            [listView setHighlightedTableColumn:column];
+        } else {
+            [listView setIndicatorImage:nil inTableColumn:column];
+        }
+    }
 }
 
 - (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell

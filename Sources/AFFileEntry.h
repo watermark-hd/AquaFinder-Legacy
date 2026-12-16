@@ -45,6 +45,10 @@
 
 // 名前の並べ替え（Finderと同じく大文字小文字を区別せず、数字は数値として比べる）
 - (NSComparisonResult)compareByName:(AFFileEntry *)other;
+// 並べ替え（同じ値なら名前順）。サイズ順ではフォルダはファイルより前
+- (NSComparisonResult)compareByDate:(AFFileEntry *)other;
+- (NSComparisonResult)compareBySize:(AFFileEntry *)other;
+- (NSComparisonResult)compareByKind:(AFFileEntry *)other;   // メインスレッド専用（種類を問い合わせる）
 
 @end
 
@@ -53,3 +57,6 @@
 // それ以外のフォルダの中身はそのまま返す（NAS などで余計な問い合わせをしないため）。
 // メインスレッド専用。
 NSArray *AFEntriesWithLocalizedNames(NSArray *entries, NSString *parentPath);
+
+// key は "name" / "date" / "size" / "kind"。メインスレッド専用
+NSArray *AFSortEntries(NSArray *entries, NSString *key, BOOL ascending);

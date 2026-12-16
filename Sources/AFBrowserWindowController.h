@@ -38,6 +38,13 @@ enum {
     NSScrollView *listScrollView;
     NSScrollView *iconScrollView;
     AFIconView *iconView;
+
+    NSString *pendingSelectPath;    // 読み込み後に選ぶ項目（新規フォルダ・名称変更のあと）
+    BOOL pendingRename;             // 選んだあと、名前の編集を始めるか
+    BOOL allowInlineEdit;           // リスト表示の名前の編集を許すのは、名称変更のときだけ
+
+    NSString *sortKey;          // リスト表示の並べ替え: "name" / "date" / "size" / "kind"
+    BOOL sortAscending;
     AFColumnViewController *columnView;     // カラム表示に切り替えたときに作る
 }
 
@@ -51,6 +58,15 @@ enum {
 - (IBAction)goToEnclosingFolder:(id)sender;
 - (IBAction)goToPlace:(id)sender;           // メニュー項目の representedObject のパスへ
 - (IBAction)openSelection:(id)sender;
-- (IBAction)selectViewMode:(id)sender;     // メニュー項目の tag が表示モード
+- (IBAction)selectViewMode:(id)sender;
+
+// ファイル操作
+- (IBAction)newFolder:(id)sender;
+- (IBAction)renameSelection:(id)sender;
+- (IBAction)duplicateSelection:(id)sender;
+- (IBAction)moveSelectionToTrash:(id)sender;
+- (IBAction)getInfo:(id)sender;
+- (IBAction)copy:(id)sender;
+- (IBAction)paste:(id)sender;     // メニュー項目の tag が表示モード
 
 @end

@@ -19,6 +19,48 @@
 "Open" = "開く";
 "Close Window" = "ウインドウを閉じる";
 
+"New Folder" = "新規フォルダ";
+"Get Info" = "情報を見る";
+"Duplicate" = "複製";
+"Rename..." = "名称変更…";
+"Move to Trash" = "ゴミ箱に入れる";
+
+/* ファイル操作 */
+"untitled folder" = "名称未設定フォルダ";
+"%@ copy" = "%@ のコピー";
+"Copying..." = "コピー中…";
+"New name:" = "新しい名前:";
+"OK" = "OK";
+"Cancel" = "キャンセル";
+"Delete" = "削除";
+"That name can't be used." = "この名前は使用できません。";
+"The name \"%@\" is already taken." = "名前「%@」はすでに使用されています。";
+"The name can't be changed." = "名前を変更できません。";
+"The folder couldn't be created." = "フォルダを作成できません。";
+"Some items couldn't be copied." = "一部の項目をコピーできませんでした。";
+"The items can't be put in the Trash." = "項目をゴミ箱に入れることができません。";
+"Do you want to delete them immediately? You can't undo this action." = "すぐに削除しますか？ この操作は取り消せません。";
+
+/* 情報を見る */
+"%@ Info" = "%@ の情報";
+"Calculating..." = "計算中…";
+"General:" = "一般情報:";
+"Kind:" = "種類:";
+"Size:" = "サイズ:";
+"Where:" = "場所:";
+"Created:" = "作成日:";
+"Modified:" = "変更日:";
+"Modified: %@" = "変更日: %@";
+"Name & Extension:" = "名前と拡張子:";
+"Sharing & Permissions:" = "共有とアクセス権:";
+"everyone" = "全員";
+"%@ (Me)" = "%@（自分）";
+"Read & Write" = "読み/書き";
+"Read only" = "読み出しのみ";
+"No Access" = "アクセス不可";
+"%@ (%llu bytes)" = "%@（%llu バイト）";
+"%@ for %lu items" = "%@（%lu 項目）";
+
 /* 編集 */
 "Undo" = "取り消す";
 "Redo" = "やり直す";

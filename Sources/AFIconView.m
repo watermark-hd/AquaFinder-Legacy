@@ -301,6 +301,11 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
         [NSApp sendAction:@selector(openSelection:) to:nil from:self];
         return;
     }
+    if ((c == '\r' || c == 3) && mods == 0) {
+        // Return で名称変更（Finder と同じ）
+        [NSApp sendAction:@selector(renameSelection:) to:nil from:self];
+        return;
+    }
     if (count == 0 || (mods & NSCommandKeyMask)) {
         [super keyDown:event];
         return;

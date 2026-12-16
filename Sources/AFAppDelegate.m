@@ -135,9 +135,18 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     // ファイル
     NSMenu *fileMenu = AFAddSubmenu(mainMenu, AFLocalized(@"File"));
     [AFAddItem(fileMenu, AFLocalized(@"New Window"), @selector(newWindow:), @"n", cmd) setTarget:self];
+    AFAddItem(fileMenu, AFLocalized(@"New Folder"), @selector(newFolder:), @"n", cmdShift);
     AFAddItem(fileMenu, AFLocalized(@"Open"), @selector(openSelection:), @"o", cmd);
-    [fileMenu addItem:[NSMenuItem separatorItem]];
     AFAddItem(fileMenu, AFLocalized(@"Close Window"), @selector(performClose:), @"w", cmd);
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    AFAddItem(fileMenu, AFLocalized(@"Get Info"), @selector(getInfo:), @"i", cmd);
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    AFAddItem(fileMenu, AFLocalized(@"Duplicate"), @selector(duplicateSelection:), @"d", cmd);
+    AFAddItem(fileMenu, AFLocalized(@"Rename..."), @selector(renameSelection:), @"", 0);
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    unichar backspace = NSBackspaceCharacter;
+    AFAddItem(fileMenu, AFLocalized(@"Move to Trash"), @selector(moveSelectionToTrash:),
+              [NSString stringWithCharacters:&backspace length:1], cmd);
 
     // 編集（名前の入力などテキスト編集用）
     NSMenu *editMenu = AFAddSubmenu(mainMenu, AFLocalized(@"Edit"));
