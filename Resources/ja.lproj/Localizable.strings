@@ -1,0 +1,69 @@
+/* AquaFinder Legacy 日本語ローカライズ（Snow Leopard の Finder の表記に合わせる）
+   ビルド時に UTF-16 に変換してアプリに入れる（古いOSのため）。 */
+
+/* アプリケーションメニュー */
+"About %@" = "%@ について";
+"Hide %@" = "%@ を隠す";
+"Hide Others" = "ほかを隠す";
+"Show All" = "すべてを表示";
+"Quit %@" = "%@ を終了";
+
+/* メニューバー */
+"File" = "ファイル";
+"Edit" = "編集";
+"Go" = "移動";
+"Window" = "ウインドウ";
+
+/* ファイル */
+"New Window" = "新規ウインドウ";
+"Open" = "開く";
+"Close Window" = "ウインドウを閉じる";
+
+/* 編集 */
+"Undo" = "取り消す";
+"Redo" = "やり直す";
+"Cut" = "カット";
+"Copy" = "コピー";
+"Paste" = "ペースト";
+"Select All" = "すべてを選択";
+
+/* 移動 */
+"Back" = "戻る";
+"Forward" = "進む";
+"Enclosing Folder" = "上のフォルダ";
+"Home" = "ホーム";
+"Desktop" = "デスクトップ";
+"Documents" = "書類";
+"Applications" = "アプリケーション";
+"Utilities" = "ユーティリティ";
+
+/* ウインドウ */
+"Minimize" = "しまう";
+"Zoom" = "拡大/縮小";
+"Bring All to Front" = "すべてを手前に移動";
+
+/* ツールバー */
+"Back/Forward" = "戻る/進む";
+
+/* サイドバー */
+"DEVICES" = "デバイス";
+"SHARED" = "共有";
+"PLACES" = "場所";
+
+/* リスト表示 */
+"Name" = "名前";
+"Date Modified" = "変更日";
+"Size" = "サイズ";
+"Kind" = "種類";
+"Folder" = "フォルダ";
+"Document" = "書類";
+
+/* サイズ */
+"Zero KB" = "0 KB";
+"%llu bytes" = "%llu バイト";
+
+/* ステータスバー */
+"Loading..." = "読み込み中…";
+"%d item, %@ available" = "%d 項目、%@ 空き";
+"%d items, %@ available" = "%d 項目、%@ 空き";
+"The folder can't be opened." = "このフォルダを開けません。";
