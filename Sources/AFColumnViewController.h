@@ -35,6 +35,14 @@
 
 - (NSArray *)selectedEntries;
 
+// 選んでいる項目が並んでいる列の中身（Quick Look で前後を先に読む用）
+- (NSArray *)entriesOfSelectedColumn;
+
+// 列（NSMatrix）が表示しているフォルダ（ドロップ先を決める用）
+- (NSString *)folderPathForMatrix:(NSMatrix *)matrix;
+// ドロップの判断と処理を任せる相手（ウインドウコントローラ）
+- (id)delegate;
+
 // 一番右の列に表示しているフォルダと、その中身の数・空き容量（ステータスバー用）
 - (NSString *)deepestFolderPath;
 - (NSUInteger)deepestFolderItemCount;

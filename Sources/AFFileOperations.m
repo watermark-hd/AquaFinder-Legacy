@@ -1,6 +1,8 @@
 // AFFileOperations.m
 
 #import "AFFileOperations.h"
+#import "AFProgressWindow.h"
+#import "AFFormatters.h"
 #import <CoreServices/CoreServices.h>
 #include <sys/stat.h>
 #include <sys/param.h>
@@ -26,9 +28,20 @@
     NSString *currentSource;
     NSString *currentDestination;
     FSFileOperationRef operation;
+
+    // 進み具合のウインドウ
+    AFProgressRow *row;         // コピーに時間がかかるときだけ作る
+    BOOL started;
+    BOOL cancelled;             // 停止ボタンが押された
+    NSUInteger itemCount;       // 全部で何項目か
+    NSUInteger itemIndex;       // 今いくつ目か（1から）
+    NSDate *itemStartDate;      // 今の項目のコピーを始めた時刻（残り時間の計算用）
 }
 - (void)startNext;
 - (void)currentFinishedWithError:(OSStatus)error;
+- (void)updateProgress:(NSDictionary *)status;
+- (void)showProgressRowForName:(NSString *)name;
+- (void)stop:(id)sender;
 @end
 
 // FSPathCopyObjectAsync の進み具合の知らせ（メインスレッドの RunLoop で呼ばれる）
@@ -36,9 +49,11 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
                                  FSFileOperationStage stage, OSStatus error,
                                  CFDictionaryRef statusDictionary, void *info)
 {
+    AFCopyJob *job = (AFCopyJob *)info;
     if (stage == kFSOperationStageComplete) {
-        AFCopyJob *job = (AFCopyJob *)info;
         [job currentFinishedWithError:error];
+    } else if (statusDictionary != NULL) {
+        [job updateProgress:(NSDictionary *)statusDictionary];
     }
 }
 
@@ -65,6 +80,7 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
     [sourceFolders release];
     [currentSource release];
     [currentDestination release];
+    [itemStartDate release];
     [super dealloc];
 }
 
@@ -91,7 +107,13 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
 
 - (void)startNext
 {
-    if ([sources count] == 0) {
+    if (!started) {
+        started = YES;
+        itemCount = [sources count];
+    }
+    if ([sources count] == 0 || cancelled) {
+        [[AFProgressWindow sharedWindow] removeRow:row];
+        row = nil;
         NSDictionary *result = [NSDictionary dictionaryWithObjectsAndKeys:
             createdPaths, @"paths", failedPaths, @"errors", folder, @"folder",
             sourceFolders, @"sourceFolders", [NSNumber numberWithBool:move], @"move", nil];
@@ -103,6 +125,7 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
     [currentSource release];
     currentSource = [[sources objectAtIndex:0] copy];
     [sources removeObjectAtIndex:0];
+    itemIndex++;
 
     // フォルダを自分自身の中にコピーしようとしたら飛ばす
     NSString *standardSource = [currentSource stringByStandardizingPath];
@@ -138,6 +161,8 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
         // 別のボリュームへの移動（⌘ドラッグ）: OS にコピーしてから元を消してもらう
     }
 
+    [self showProgressRowForName:destName];
+
     // CFRunLoopGetMain は 10.5 から。ここは必ずメインスレッドなので Current で同じこと
     operation = FSFileOperationCreate(kCFAllocatorDefault);
     OSStatus status = FSFileOperationScheduleWithRunLoop(operation, CFRunLoopGetCurrent(), kCFRunLoopCommonModes);
@@ -148,11 +173,11 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
         if (move) {
             status = FSPathMoveObjectAsync(operation, [currentSource fileSystemRepresentation],
                                            [folder fileSystemRepresentation], (CFStringRef)destName,
-                                           kFSFileOperationDefaultOptions, AFCopyStatusCallback, 1.0, &context);
+                                           kFSFileOperationDefaultOptions, AFCopyStatusCallback, 0.3, &context);
         } else {
             status = FSPathCopyObjectAsync(operation, [currentSource fileSystemRepresentation],
                                            [folder fileSystemRepresentation], (CFStringRef)destName,
-                                           kFSFileOperationDefaultOptions, AFCopyStatusCallback, 1.0, &context);
+                                           kFSFileOperationDefaultOptions, AFCopyStatusCallback, 0.3, &context);
         }
     }
     if (status != noErr) {
@@ -164,6 +189,13 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
 {
     if (error == noErr) {
         [createdPaths addObject:currentDestination];
+    } else if (error == userCanceledErr) {
+        // 停止ボタン: 途中までコピーしたもの（このコピーで作ったもの）は消す
+        if (currentDestination != nil
+            && [[NSFileManager defaultManager] fileExistsAtPath:currentDestination]
+            && [[NSFileManager defaultManager] fileExistsAtPath:currentSource]) {
+            [[NSFileManager defaultManager] removeFileAtPath:currentDestination handler:nil];
+        }
     } else {
         [failedPaths addObject:currentSource];
     }
@@ -174,6 +206,93 @@ static void AFCopyStatusCallback(FSFileOperationRef fileOp, const char *currentI
     }
     // コールバックの中から次を始めないよう、いったん RunLoop に戻ってから
     [self performSelector:@selector(startNext) withObject:nil afterDelay:0];
+}
+
+// ---------------------------------------------------------------------------
+// 進み具合のウインドウ
+
+- (void)showProgressRowForName:(NSString *)name
+{
+    if (row == nil) {
+        row = [[AFProgressWindow sharedWindow] addRowWithTarget:self stopAction:@selector(stop:)];
+        [row setFraction:-1];
+        [row setDetail:AFLocalized(@"Preparing...")];
+    }
+    NSString *folderName = [folder lastPathComponent];
+    if ([folder isEqualToString:NSHomeDirectory()] || [folder isEqualToString:@"/"]) {
+        folderName = [[NSFileManager defaultManager] displayNameAtPath:folder];
+    }
+    NSString *format;
+    NSString *title;
+    if (itemCount > 1) {
+        format = move ? AFLocalized(@"Moving %d items to \"%@\"") : AFLocalized(@"Copying %d items to \"%@\"");
+        title = [NSString stringWithFormat:format, (int)itemCount, folderName];
+    } else {
+        format = move ? AFLocalized(@"Moving \"%@\" to \"%@\"") : AFLocalized(@"Copying \"%@\" to \"%@\"");
+        title = [NSString stringWithFormat:format, name, folderName];
+    }
+    [row setTitle:title];
+    // アイコンは種類から（ファイルに触らない。NAS でも速い）
+    NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+    BOOL isDirectory = NO;
+    [[NSFileManager defaultManager] fileExistsAtPath:currentSource isDirectory:&isDirectory];
+    NSString *extension = [currentSource pathExtension];
+    NSImage *icon = (isDirectory && [extension length] == 0)
+        ? [ws iconForFileType:NSFileTypeForHFSTypeCode('fldr')] : [ws iconForFileType:extension];
+    [row setIcon:icon];
+
+    [itemStartDate release];
+    itemStartDate = [[NSDate date] retain];
+}
+
+- (void)updateProgress:(NSDictionary *)status
+{
+    if (row == nil || cancelled) return;
+    unsigned long long done = [[status objectForKey:(NSString *)kFSOperationBytesCompleteKey] unsignedLongLongValue];
+    unsigned long long total = [[status objectForKey:(NSString *)kFSOperationTotalBytesKey] unsignedLongLongValue];
+    if (total == 0) {
+        [row setFraction:-1];
+        return;
+    }
+    double itemFraction = (double)done / (double)total;
+    // 複数の項目: 終わった項目の数 + 今の項目の割合
+    double fraction = itemCount > 1 ? ((double)(itemIndex - 1) + itemFraction) / (double)itemCount : itemFraction;
+    [row setFraction:fraction];
+
+    NSString *detail = [NSString stringWithFormat:AFLocalized(@"%@ of %@"),
+                        AFFormatByteCount(done), AFFormatByteCount(total)];
+    if (itemCount > 1) {
+        detail = [NSString stringWithFormat:AFLocalized(@"Item %d of %d - %@"), (int)itemIndex, (int)itemCount, detail];
+    }
+    // 残り時間（今の項目の分。最初の1秒は速さが安定しないので出さない）
+    NSTimeInterval elapsed = -[itemStartDate timeIntervalSinceNow];
+    if (elapsed > 1.0 && done > 0 && done < total) {
+        double remaining = elapsed * (double)(total - done) / (double)done;
+        NSString *timeText;
+        if (remaining < 5) {
+            timeText = AFLocalized(@"Less than 5 seconds");
+        } else if (remaining < 60) {
+            timeText = [NSString stringWithFormat:AFLocalized(@"About %d seconds"), ((int)remaining + 4) / 5 * 5];
+        } else {
+            timeText = [NSString stringWithFormat:AFLocalized(@"About %d minutes"), (int)(remaining / 60.0 + 0.5)];
+        }
+        detail = [NSString stringWithFormat:@"%@ - %@", detail, timeText];
+    }
+    [row setDetail:detail];
+}
+
+// 停止ボタン
+- (void)stop:(id)sender
+{
+    if (cancelled) return;
+    cancelled = YES;
+    [sources removeAllObjects];
+    if (operation != NULL) {
+        // Tiger では取り消しても「終わった」知らせが来ないことがあるので、待たずに自分で片付ける
+        // （currentFinishedWithError: で RunLoop から外すので、あとから知らせが来ることもない）
+        FSFileOperationCancel(operation);
+        [self currentFinishedWithError:userCanceledErr];
+    }
 }
 
 @end

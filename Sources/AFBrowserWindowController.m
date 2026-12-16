@@ -1215,8 +1215,8 @@ NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
         NSBeep();
         return;
     }
-    // 前後の画像を先に読んでおくための、表示順の一覧（カラム表示では選択中のものだけ）
-    NSArray *neighbors = (viewMode == AFViewModeColumn) ? selected : entries;
+    // 前後の画像を先に読んでおくための、表示順の一覧（カラム表示では選んでいる列の中身）
+    NSArray *neighbors = (viewMode == AFViewModeColumn) ? [columnView entriesOfSelectedColumn] : entries;
     [[AFPreviewController sharedController] showEntry:[selected lastObject] neighbors:neighbors owner:self];
 }
 
@@ -1289,10 +1289,10 @@ NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
         [panel orderOut:nil];
         return YES;
     }
-    NSView *view = (viewMode == AFViewModeIcon) ? (NSView *)iconView
-                 : (viewMode == AFViewModeList) ? (NSView *)listView : nil;
-    if (view == nil) return NO;
-    [view keyDown:event];
+    // 一覧（リスト・アイコン・カラムの列）に渡して選択を動かす
+    NSResponder *responder = [[self window] firstResponder];
+    if (responder == nil || responder == [self window]) return NO;
+    [responder keyDown:event];
     return YES;
 }
 

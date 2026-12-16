@@ -3,10 +3,234 @@
 #import "AFColumnViewController.h"
 #import "AFDirectoryLoader.h"
 #import "AFFileEntry.h"
+#import "AFDragDrop.h"
+
+// ---------------------------------------------------------------------------
+// カラム表示の1列（NSBrowser の中の NSMatrix）。NSBrowser には Tiger では
+// ドラッグ＆ドロップの仕組みが無いので、列そのものを自前のクラスにして
+//   - スペースで Quick Look、⌘↓で開く
+//   - 項目をドラッグして他のフォルダ・他のアプリへ
+//   - フォルダの行の上や列の中にファイルを落とす
+// を受け持つ。
+
+@interface AFBrowserMatrix : NSMatrix
+{
+    NSInteger dropRowPlusOne;   // ドラッグ中、落とし先として強調しているフォルダの行 + 1（0 なら無し）
+    BOOL registeredForDrop;
+}
+@end
+
+@interface AFBrowserMatrix (Private)
+- (void)startDragWithEvent:(NSEvent *)event;
+@end
+
+@implementation AFBrowserMatrix
+
+// 初期化メソッドは引数の型が OS によって違う（int / NSInteger / NSMatrixMode）ので上書きせず、
+// ウインドウに入ったときにドロップを受け付ける登録をする
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    if ([self window] != nil && !registeredForDrop) {
+        registeredForDrop = YES;
+        [self registerForDraggedTypes:[NSArray arrayWithObject:NSFilenamesPboardType]];
+    }
+}
+
+- (AFColumnViewController *)controller
+{
+    NSView *view = [self superview];
+    while (view != nil && ![view isKindOfClass:[NSBrowser class]]) {
+        view = [view superview];
+    }
+    return (AFColumnViewController *)[(NSBrowser *)view delegate];
+}
+
+- (void)keyDown:(NSEvent *)event
+{
+    NSString *chars = [event charactersIgnoringModifiers];
+    if ([chars length] == 1) {
+        unichar c = [chars characterAtIndex:0];
+        NSUInteger mods = [event modifierFlags]
+            & (NSCommandKeyMask | NSAlternateKeyMask | NSControlKeyMask | NSShiftKeyMask);
+        if (c == ' ' && mods == 0) {
+            [NSApp sendAction:@selector(toggleQuickLook:) to:nil from:self];
+            return;
+        }
+        if (c == NSDownArrowFunctionKey && mods == NSCommandKeyMask) {
+            [NSApp sendAction:@selector(openSelection:) to:nil from:self];
+            return;
+        }
+    }
+    [super keyDown:event];
+}
+
+// ---------------------------------------------------------------------------
+// ドラッグ元
+//
+// NSMatrix の mouseDown: はマウスを離すまで自分で追いかけてしまうので、先に
+// 「ドラッグが始まるか、ただのクリックか」を見分けてから、クリックなら元の処理に渡す。
+
+- (void)mouseDown:(NSEvent *)event
+{
+    NSEvent *next = [NSApp nextEventMatchingMask:(NSLeftMouseDraggedMask | NSLeftMouseUpMask)
+                                       untilDate:[NSDate distantFuture]
+                                          inMode:NSEventTrackingRunLoopMode dequeue:YES];
+    NSPoint start = [event locationInWindow];
+    // 少し動いただけ（手ぶれ）はクリックとして扱う
+    while ([next type] == NSLeftMouseDragged) {
+        NSPoint now = [next locationInWindow];
+        if (fabs(now.x - start.x) >= 4 || fabs(now.y - start.y) >= 4) break;
+        next = [NSApp nextEventMatchingMask:(NSLeftMouseDraggedMask | NSLeftMouseUpMask)
+                                  untilDate:[NSDate distantFuture]
+                                     inMode:NSEventTrackingRunLoopMode dequeue:YES];
+    }
+    if ([next type] == NSLeftMouseUp) {
+        // ただのクリック: 離したイベントを戻して、NSMatrix にふつうに処理させる
+        [NSApp postEvent:next atStart:YES];
+        [super mouseDown:event];
+        return;
+    }
+    [self startDragWithEvent:event];
+}
+
+- (void)startDragWithEvent:(NSEvent *)event
+{
+    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSInteger row = -1, column = -1;
+    if (![self getRow:&row column:&column forPoint:point]) return;
+    NSCell *cell = [self cellAtRow:row column:0];
+    if (cell == nil || [cell representedObject] == nil) return;
+
+    // 選んでいない項目をつかんだら、それだけを選んでからドラッグする
+    if (![[self selectedCells] containsObject:cell]) {
+        [self selectCellAtRow:row column:0];
+        [self sendAction:[self action] to:[self target]];   // NSBrowser に選択の変化を伝える
+    }
+
+    NSMutableArray *paths = [NSMutableArray array];
+    NSEnumerator *e = [[self selectedCells] objectEnumerator];
+    NSCell *selected;
+    while ((selected = [e nextObject]) != nil) {
+        AFFileEntry *entry = [selected representedObject];
+        if (entry != nil) [paths addObject:[entry path]];
+    }
+    if ([paths count] == 0) return;
+
+    NSPasteboard *pboard = [NSPasteboard pasteboardWithName:NSDragPboard];
+    [pboard declareTypes:[NSArray arrayWithObject:NSFilenamesPboardType] owner:nil];
+    [pboard setPropertyList:paths forType:NSFilenamesPboardType];
+
+    // ドラッグの絵: つかんだ項目のアイコン（32px、半透明）
+    NSImage *icon = [[[[cell representedObject] largeIcon] copy] autorelease];
+    [icon setSize:NSMakeSize(32, 32)];
+    NSImage *dragImage = [[[NSImage alloc] initWithSize:NSMakeSize(32, 32)] autorelease];
+    [dragImage lockFocus];
+    [icon setFlipped:NO];
+    [icon drawInRect:NSMakeRect(0, 0, 32, 32) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:0.6];
+    [dragImage unlockFocus];
+
+    // 上下反転したビュー（NSMatrix）では、絵の左下の点を渡す
+    NSPoint origin = NSMakePoint(point.x - 16, point.y + 16);
+    [self dragImage:dragImage at:origin offset:NSZeroSize event:event
+         pasteboard:pboard source:self slideBack:YES];
+}
+
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)isLocal
+{
+    return AFDragSourceOperations;
+}
+
+// ---------------------------------------------------------------------------
+// ドロップ先: フォルダの行の上ならそのフォルダ、それ以外ならこの列のフォルダ
+
+- (NSString *)dropFolderForInfo:(id <NSDraggingInfo>)info operation:(NSDragOperation *)operation
+                            row:(NSInteger *)outRow
+{
+    AFColumnViewController *controller = [self controller];
+    id handler = [controller delegate];
+    *outRow = -1;
+    *operation = NSDragOperationNone;
+    if (handler == nil) return nil;
+
+    NSPoint point = [self convertPoint:[info draggingLocation] fromView:nil];
+    NSInteger row = -1, column = -1;
+    if ([self getRow:&row column:&column forPoint:point]) {
+        AFFileEntry *entry = [[self cellAtRow:row column:0] representedObject];
+        if (entry != nil && [entry isFolder]) {
+            NSDragOperation op = [handler dragOperationForDrop:info toFolder:[entry path]];
+            if (op != NSDragOperationNone) {
+                *outRow = row;
+                *operation = op;
+                return [entry path];
+            }
+        }
+    }
+    NSString *folder = [controller folderPathForMatrix:self];
+    if (folder == nil) return nil;
+    *operation = [handler dragOperationForDrop:info toFolder:folder];
+    return folder;
+}
+
+- (void)setDropRow:(NSInteger)row
+{
+    if (row + 1 == dropRowPlusOne) return;
+    dropRowPlusOne = row + 1;
+    [self setNeedsDisplay:YES];
+}
+
+- (NSDragOperation)draggingUpdated:(id <NSDraggingInfo>)info
+{
+    NSDragOperation op;
+    NSInteger row;
+    [self dropFolderForInfo:info operation:&op row:&row];
+    [self setDropRow:row];
+    return op;
+}
+
+- (NSDragOperation)draggingEntered:(id <NSDraggingInfo>)info
+{
+    return [self draggingUpdated:info];
+}
+
+- (void)draggingExited:(id <NSDraggingInfo>)info
+{
+    [self setDropRow:-1];
+}
+
+- (BOOL)performDragOperation:(id <NSDraggingInfo>)info
+{
+    NSDragOperation op;
+    NSInteger row;
+    NSString *folder = [self dropFolderForInfo:info operation:&op row:&row];
+    [self setDropRow:-1];
+    if (op == NSDragOperationNone || folder == nil) return NO;
+    return [[[self controller] delegate] performDrop:info toFolder:folder];
+}
+
+- (void)concludeDragOperation:(id <NSDraggingInfo>)info
+{
+    [self setDropRow:-1];
+}
+
+- (void)drawRect:(NSRect)rect
+{
+    [super drawRect:rect];
+    // 落とし先のフォルダの行を枠で強調する（Finder と同じ）
+    NSInteger dropRow = dropRowPlusOne - 1;
+    if (dropRow >= 0 && dropRow < [self numberOfRows]) {
+        NSRect cellRect = NSInsetRect([self cellFrameAtRow:dropRow column:0], 1, 1);
+        [[NSColor colorWithCalibratedRed:0.22 green:0.46 blue:0.84 alpha:1.0] set];
+        NSFrameRectWithWidth(cellRect, 2.0);
+    }
+}
+
+@end
 
 @interface AFColumnViewController (Private)
 - (NSString *)pathForColumn:(NSInteger)column;
 - (void)startLoadingPath:(NSString *)path;
+- (NSArray *)entriesForColumn:(NSInteger)column;
 @end
 
 @implementation AFColumnViewController
@@ -28,6 +252,7 @@
         [browser setAllowsEmptySelection:YES];
         [browser setMinColumnWidth:180];
         [browser setMaxVisibleColumns:8];
+        [browser setMatrixClass:[AFBrowserMatrix class]];
         [browser setDelegate:(id)self];
         [browser setTarget:self];
         [browser setAction:@selector(browserClicked:)];
@@ -228,6 +453,26 @@
         }
     }
     return result;
+}
+
+- (NSArray *)entriesOfSelectedColumn
+{
+    NSInteger column = [browser selectedColumn];
+    if (column < 0) return [NSArray array];
+    NSArray *list = [self entriesForColumn:column];
+    return list != nil ? list : [NSArray array];
+}
+
+- (NSString *)folderPathForMatrix:(NSMatrix *)matrix
+{
+    NSInteger column = [browser columnOfMatrix:matrix];
+    if (column < 0) return nil;
+    return [self pathForColumn:column];
+}
+
+- (id)delegate
+{
+    return delegate;
 }
 
 - (NSString *)deepestFolderPath
