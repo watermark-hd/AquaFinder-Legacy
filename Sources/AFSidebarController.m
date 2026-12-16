@@ -76,6 +76,13 @@
 
 // ---------------------------------------------------------------------------
 
+static NSMutableDictionary *gVolumeNames = nil;
+
+NSString *AFVolumeDisplayName(NSString *mountPath)
+{
+    return [gVolumeNames objectForKey:mountPath];
+}
+
 @interface AFSidebarController (Private)
 - (void)rebuildItemsWithVolumes:(NSArray *)volumes;
 @end
@@ -228,6 +235,17 @@ static NSColor *AFSidebarBackgroundColor(void)
                 struct statfs fs;
                 if (statfs([path fileSystemRepresentation], &fs) == 0) {
                     info->isNetwork = (fs.f_flags & MNT_LOCAL) == 0;
+                    if (info->isNetwork) {
+                        // Tiger は NAS を /Volumes/192.168.11.1 のような名前でマウントするので、
+                        // 本当の共有名はマウント元（//WORKGROUP;user@server/DISK1_PT1）の最後から取る
+                        NSString *from = [NSString stringWithUTF8String:fs.f_mntfromname];
+                        NSString *share = [[from lastPathComponent]
+                            stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+                        if ([share length] > 0) {
+                            [info->name release];
+                            info->name = [[share precomposedStringWithCanonicalMapping] copy];
+                        }
+                    }
                 }
             }
             [volumes addObject:info];
@@ -267,6 +285,11 @@ static NSColor *AFSidebarBackgroundColor(void)
         selectedPath = [[((AFSidebarItem *)[items objectAtIndex:selectedRow])->path retain] autorelease];
     }
 
+    if (gVolumeNames == nil) {
+        gVolumeNames = [[NSMutableDictionary alloc] init];
+    }
+    [gVolumeNames removeAllObjects];
+
     NSMutableArray *devices = [NSMutableArray array];
     NSMutableArray *shared = [NSMutableArray array];
     NSEnumerator *e = [volumes objectEnumerator];
@@ -276,6 +299,7 @@ static NSColor *AFSidebarBackgroundColor(void)
             // NAS は本物のアイコンを読みに行かず、サーバの汎用アイコンにする
             NSImage *icon = [ws iconForFileType:NSFileTypeForHFSTypeCode('srvr')];
             [shared addObject:[AFSidebarItem itemWithTitle:info->name path:info->path icon:icon]];
+            [gVolumeNames setObject:info->name forKey:info->path];
         } else {
             NSString *title = info->isBoot ? [fm displayNameAtPath:@"/"] : info->name;
             AFSidebarItem *item = [AFSidebarItem itemWithTitle:title path:info->path icon:[ws iconForFile:info->path]];

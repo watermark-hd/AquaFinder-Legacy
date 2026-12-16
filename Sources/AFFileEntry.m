@@ -33,9 +33,49 @@
 
 - (NSString *)path { return path; }
 - (NSString *)name { return name; }
+
+- (void)setName:(NSString *)aName
+{
+    if (aName != name) {
+        [name release];
+        name = [aName copy];
+    }
+}
 - (BOOL)isDirectory { return isDirectory; }
 - (unsigned long long)size { return size; }
 - (NSDate *)modificationDate { return modificationDate; }
+
+// フォルダの形をした「パッケージ」（.app など、Finder では1つのファイルに見えるもの）の
+// 代表的な拡張子。NAS 上ではファイルに触らずに判定したいので、拡張子だけで決める。
+static BOOL AFExtensionIsPackage(NSString *extension)
+{
+    static NSSet *packages = nil;
+    if (packages == nil) {
+        packages = [[NSSet alloc] initWithObjects:
+            @"app", @"bundle", @"framework", @"plugin", @"kext", @"pkg", @"mpkg",
+            @"rtfd", @"prefpane", @"qlgenerator", @"mdimporter", @"saver", @"wdgt",
+            @"xcodeproj", @"pbproj", @"key", @"pages", @"numbers", @"band",
+            @"photoslibrary", @"fcpbundle", @"sparsebundle", @"lproj", nil];
+    }
+    return [packages containsObject:[extension lowercaseString]];
+}
+
+- (BOOL)isFolder
+{
+    if (!isDirectory) return NO;
+    NSString *extension = [path pathExtension];
+    if ([extension length] == 0) return YES;
+    // 名前に「.」が入っているだけの普通のフォルダ（例: "10.4.11"）も多いので、
+    // パッケージとして知られた拡張子でなければフォルダとして扱う
+    if (AFExtensionIsPackage(extension)) return NO;
+    if (onNetworkVolume) return YES;
+    if (!packageChecked) {
+        // ローカルなら本当にパッケージかを1回だけ確かめる（拡張子の一覧に無い種類のため）
+        isPackage = [[NSWorkspace sharedWorkspace] isFilePackageAtPath:path];
+        packageChecked = YES;
+    }
+    return !isPackage;
+}
 
 - (NSImage *)icon
 {
@@ -45,7 +85,7 @@
         if (onNetworkVolume) {
             // NAS のファイルは1件ごとに本物のアイコンを読むと遅いので、
             // 拡張子から決まる汎用アイコンで代用する
-            if (isDirectory && [[path pathExtension] length] == 0) {
+            if ([self isFolder]) {
                 image = [ws iconForFileType:NSFileTypeForHFSTypeCode('fldr')];
             } else {
                 image = [ws iconForFileType:[path pathExtension]];
@@ -64,7 +104,7 @@
     if (kind == nil) {
         CFStringRef kindRef = NULL;
         OSStatus status;
-        if (isDirectory && [[path pathExtension] length] == 0) {
+        if ([self isFolder]) {
             status = -1; // 普通のフォルダは問い合わせるまでもない
         } else if (onNetworkVolume) {
             // NAS のファイルは拡張子だけから種類を決める（ファイル自体には触らない）
@@ -76,7 +116,7 @@
         if (status == noErr && kindRef != NULL) {
             kind = [(NSString *)kindRef copy];
             CFRelease(kindRef);
-        } else if (isDirectory) {
+        } else if ([self isFolder]) {
             kind = [AFLocalized(@"Folder") copy];
         } else {
             kind = [AFLocalized(@"Document") copy];
@@ -91,3 +131,21 @@
 }
 
 @end
+
+NSArray *AFEntriesWithLocalizedNames(NSArray *entries, NSString *parentPath)
+{
+    // 日本語の表示名を持つフォルダがあるのは、この2か所だけ
+    if (![parentPath isEqualToString:NSHomeDirectory()] && ![parentPath isEqualToString:@"/"]) {
+        return entries;
+    }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSEnumerator *e = [entries objectEnumerator];
+    AFFileEntry *entry;
+    while ((entry = [e nextObject]) != nil) {
+        NSString *display = [fm displayNameAtPath:[entry path]];
+        if (display != nil && ![display isEqualToString:[entry name]]) {
+            [entry setName:display];
+        }
+    }
+    return [entries sortedArrayUsingSelector:@selector(compareByName:)];
+}

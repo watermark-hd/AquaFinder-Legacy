@@ -9,6 +9,11 @@
 - (void)sidebar:(AFSidebarController *)sidebar didSelectPath:(NSString *)path;
 @end
 
+// マウント先のパス（例: /Volumes/192.168.11.1）に対する、本当のボリューム名
+// （例: DISK1_PT1）。サイドバーがボリュームを調べたときに登録される。
+// 分からなければ nil。メインスレッド専用。
+NSString *AFVolumeDisplayName(NSString *mountPath);
+
 @interface AFSidebarController : NSObject
 {
     NSTableView *tableView;

@@ -4,6 +4,14 @@
 #import "AFCompat.h"
 
 @class AFSidebarController;
+@class AFColumnViewController;
+
+// 表示モード（ツールバーのボタンの並びと、表示メニューの ⌘1〜⌘3 の順）
+enum {
+    AFViewModeIcon = 0,
+    AFViewModeList = 1,
+    AFViewModeColumn = 2
+};
 
 @interface AFBrowserWindowController : NSWindowController
 {
@@ -22,6 +30,12 @@
     NSTableView *listView;
     NSTextField *statusField;
     NSSegmentedControl *navigationControl;
+    NSSegmentedControl *viewModeControl;
+
+    int viewMode;
+    NSView *contentContainer;               // 右側。表示モードごとに中身を入れ替える
+    NSScrollView *listScrollView;
+    AFColumnViewController *columnView;     // カラム表示に切り替えたときに作る
 }
 
 - (id)initWithPath:(NSString *)path;
@@ -34,5 +48,6 @@
 - (IBAction)goToEnclosingFolder:(id)sender;
 - (IBAction)goToPlace:(id)sender;           // メニュー項目の representedObject のパスへ
 - (IBAction)openSelection:(id)sender;
+- (IBAction)selectViewMode:(id)sender;     // メニュー項目の tag が表示モード
 
 @end

@@ -14,6 +14,8 @@
     unsigned long long size;
     NSDate *modificationDate;
     BOOL onNetworkVolume;   // NAS 上なら、アイコンと種類をファイルに触らずに決める
+    BOOL isPackage;
+    BOOL packageChecked;
 
     // 表示時に遅れて埋める値
     NSImage *icon;
@@ -26,9 +28,13 @@
 
 - (NSString *)path;
 - (NSString *)name;
+- (void)setName:(NSString *)aName;
 - (BOOL)isDirectory;
 - (unsigned long long)size;
 - (NSDate *)modificationDate;
+
+// 中に入れるフォルダか（.app などのパッケージは NO）。メインスレッド専用
+- (BOOL)isFolder;
 
 // メインスレッド専用。初回だけ取得してキャッシュする
 - (NSImage *)icon;
@@ -38,3 +44,9 @@
 - (NSComparisonResult)compareByName:(AFFileEntry *)other;
 
 @end
+
+// ホームや起動ディスク直下のフォルダ（Desktop、Documents、Applications など）を、
+// Finder と同じ日本語の表示名（デスクトップ、書類…）にして並べ直した配列を返す。
+// それ以外のフォルダの中身はそのまま返す（NAS などで余計な問い合わせをしないため）。
+// メインスレッド専用。
+NSArray *AFEntriesWithLocalizedNames(NSArray *entries, NSString *parentPath);

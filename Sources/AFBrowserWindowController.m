@@ -6,8 +6,11 @@
 #import "AFFileEntry.h"
 #import "AFFormatters.h"
 #import "AFIconTextCell.h"
+#import "AFColumnViewController.h"
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
+static NSString * const kViewModeItemID = @"AFViewModeItem";
+static NSString * const kViewModeDefaultsKey = @"AFViewMode";
 static const CGFloat kSidebarWidth = 170.0;
 static const CGFloat kStatusBarHeight = 22.0;
 
@@ -47,6 +50,7 @@ static const CGFloat kStatusBarHeight = 22.0;
 - (void)updateStatus;
 - (void)updateNavigationControl;
 - (NSArray *)selectedEntries;
+- (void)setViewMode:(int)mode;
 @end
 
 @implementation AFBrowserWindowController
@@ -70,11 +74,16 @@ static const CGFloat kStatusBarHeight = 22.0;
         entries = [[NSArray alloc] init];
 
         [window setDelegate:(id)self];
+        viewMode = AFViewModeList;
         [self buildToolbar];
         [self buildContent];
         [window center];
 
         [self showPath:path pushHistory:YES];
+
+        // 前回選んでいた表示モードで開く
+        NSNumber *saved = [[NSUserDefaults standardUserDefaults] objectForKey:kViewModeDefaultsKey];
+        [self setViewMode:(saved != nil ? [saved intValue] : AFViewModeList)];
     }
     return self;
 }
@@ -92,6 +101,11 @@ static const CGFloat kStatusBarHeight = 22.0;
     [listView release];
     [statusField release];
     [navigationControl release];
+    [viewModeControl release];
+    [contentContainer release];
+    [listScrollView release];
+    [columnView setDelegate:nil];
+    [columnView release];
     [super dealloc];
 }
 
@@ -117,6 +131,18 @@ static const CGFloat kStatusBarHeight = 22.0;
     [navigationControl setTarget:self];
     [navigationControl setAction:@selector(navigationClicked:)];
 
+    // 表示切り替え（アイコン／リスト／カラム）
+    viewModeControl = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 200, 25)];
+    [viewModeControl setSegmentCount:3];
+    [viewModeControl setLabel:AFLocalized(@"Icon") forSegment:AFViewModeIcon];
+    [viewModeControl setLabel:AFLocalized(@"List") forSegment:AFViewModeList];
+    [viewModeControl setLabel:AFLocalized(@"Column") forSegment:AFViewModeColumn];
+    [viewModeControl sizeToFit];
+    // アイコン表示はまだ作っていないので押せないようにしておく
+    [viewModeControl setEnabled:NO forSegment:AFViewModeIcon];
+    [viewModeControl setTarget:self];
+    [viewModeControl setAction:@selector(viewModeClicked:)];
+
     NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"AFBrowserToolbar"];
     [toolbar setDelegate:(id)self];
     [toolbar setAllowsUserCustomization:NO];
@@ -137,12 +163,22 @@ static const CGFloat kStatusBarHeight = 22.0;
         [item setMaxSize:size];
         return item;
     }
+    if ([identifier isEqualToString:kViewModeItemID]) {
+        NSToolbarItem *item = [[[NSToolbarItem alloc] initWithItemIdentifier:identifier] autorelease];
+        [item setLabel:AFLocalized(@"View")];
+        [item setView:viewModeControl];
+        NSSize size = [viewModeControl frame].size;
+        [item setMinSize:size];
+        [item setMaxSize:size];
+        return item;
+    }
     return nil;
 }
 
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar
 {
-    return [NSArray arrayWithObjects:kNavigationItemID, NSToolbarFlexibleSpaceItemIdentifier, nil];
+    return [NSArray arrayWithObjects:kNavigationItemID, NSToolbarFlexibleSpaceItemIdentifier,
+                                     kViewModeItemID, nil];
 }
 
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar
@@ -179,10 +215,15 @@ static const CGFloat kStatusBarHeight = 22.0;
     [sidebar setDelegate:self];
     [splitView addSubview:[sidebar view]];
 
-    // 右: リスト表示
+    // 右: 表示モードごとに中身を入れ替える入れ物
     CGFloat listX = kSidebarWidth + [splitView dividerThickness];
+    NSRect containerFrame = NSMakeRect(listX, 0, splitFrame.size.width - listX, splitFrame.size.height);
+    contentContainer = [[NSView alloc] initWithFrame:containerFrame];
+    [contentContainer setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+
+    // リスト表示
     NSScrollView *listScroll = [[NSScrollView alloc] initWithFrame:
-        NSMakeRect(listX, 0, splitFrame.size.width - listX, splitFrame.size.height)];
+        NSMakeRect(0, 0, containerFrame.size.width, containerFrame.size.height)];
     [listScroll setHasVerticalScroller:YES];
     [listScroll setHasHorizontalScroller:YES];
     [listScroll setAutohidesScrollers:YES];
@@ -226,15 +267,28 @@ static const CGFloat kStatusBarHeight = 22.0;
     [listView setRowHeight:18.0];
     [listView setUsesAlternatingRowBackgroundColors:YES];
     [listView setAllowsMultipleSelection:YES];
-    [listView setColumnAutoresizingStyle:NSTableViewLastColumnOnlyAutoresizingStyle];
+    // ウインドウの幅が変わったら「名前」の列で吸収する（Snow Leopard と同じ）
+    [listView setColumnAutoresizingStyle:NSTableViewFirstColumnOnlyAutoresizingStyle];
+    // 最初から表示幅に収まるよう、他の列の残りを「名前」の列に割り当てる
+    CGFloat othersWidth = 0;
+    NSEnumerator *ce = [[listView tableColumns] objectEnumerator];
+    NSTableColumn *col;
+    while ((col = [ce nextObject]) != nil) {
+        if (![[col identifier] isEqualToString:@"name"]) {
+            othersWidth += [col width] + [listView intercellSpacing].width;
+        }
+    }
+    CGFloat nameWidth = listSize.width - othersWidth - [listView intercellSpacing].width;
+    [[listView tableColumnWithIdentifier:@"name"] setWidth:(nameWidth > 120 ? nameWidth : 120)];
     [listView setDataSource:(id)self];
     [listView setDelegate:(id)self];
     [listView setTarget:self];
     [listView setDoubleAction:@selector(openSelection:)];
     [listScroll setDocumentView:listView];
 
-    [splitView addSubview:listScroll];
-    [listScroll release];
+    listScrollView = listScroll;   // init で作った分の参照をそのまま持つ
+    [contentContainer addSubview:listScrollView];
+    [splitView addSubview:contentContainer];
     [content addSubview:splitView];
 
     [[self window] setInitialFirstResponder:listView];
@@ -299,7 +353,9 @@ static const CGFloat kStatusBarHeight = 22.0;
     // ウインドウのタイトル。NAS 上のフォルダはディスクに触らない名前で済ませる
     NSWindow *window = [self window];
     if ([path hasPrefix:@"/Volumes/"]) {
-        [window setTitle:[path lastPathComponent]];
+        // NAS のマウント先そのものなら、本当の共有名（DISK1_PT1 など）を出す
+        NSString *volumeName = AFVolumeDisplayName(path);
+        [window setTitle:(volumeName != nil ? volumeName : [path lastPathComponent])];
     } else {
         [window setRepresentedFilename:path];   // タイトルの左にフォルダのアイコンが付く
         [window setTitle:[[NSFileManager defaultManager] displayNameAtPath:path]];
@@ -307,6 +363,9 @@ static const CGFloat kStatusBarHeight = 22.0;
 
     [sidebar highlightPath:path];
     [self updateNavigationControl];
+    if (viewMode == AFViewModeColumn) {
+        [columnView setRootPath:path];
+    }
 
     // 中身はまっさらにしてから読み込む（前のフォルダの中身が一瞬見えないように）
     [entries release];
@@ -341,7 +400,7 @@ static const CGFloat kStatusBarHeight = 22.0;
     }
 
     [entries release];
-    entries = [[listing entries] retain];
+    entries = [AFEntriesWithLocalizedNames([listing entries], [listing path]) retain];
     freeBytes = [listing freeBytes];
     [listView reloadData];
 
@@ -369,8 +428,13 @@ static const CGFloat kStatusBarHeight = 22.0;
         return;
     }
     NSUInteger count = [entries count];
+    unsigned long long free = freeBytes;
+    if (viewMode == AFViewModeColumn && columnView != nil) {
+        count = [columnView deepestFolderItemCount];
+        free = [columnView deepestFolderFreeBytes];
+    }
     NSString *format = (count == 1) ? AFLocalized(@"%d item, %@ available") : AFLocalized(@"%d items, %@ available");
-    [statusField setStringValue:[NSString stringWithFormat:format, (int)count, AFFormatByteCount(freeBytes)]];
+    [statusField setStringValue:[NSString stringWithFormat:format, (int)count, AFFormatByteCount(free)]];
 }
 
 - (void)updateNavigationControl
@@ -388,7 +452,7 @@ static const CGFloat kStatusBarHeight = 22.0;
 // フォルダの変更監視（kqueue）を入れるまでの簡易的な方法。
 - (void)windowDidBecomeMain:(NSNotification *)note
 {
-    if (currentPath != nil && !loading) {
+    if (currentPath != nil && !loading && viewMode == AFViewModeList) {
         [self reloadCurrentFolder];
     }
 }
@@ -396,6 +460,66 @@ static const CGFloat kStatusBarHeight = 22.0;
 - (void)windowWillClose:(NSNotification *)note
 {
     windowClosed = YES;
+    [columnView invalidate];
+}
+
+- (void)columnViewDidChange:(AFColumnViewController *)aColumnView
+{
+    [self updateStatus];
+}
+
+// ---------------------------------------------------------------------------
+// 表示モード
+
+- (void)setViewMode:(int)mode
+{
+    if (mode == AFViewModeIcon) {
+        mode = AFViewModeList;   // アイコン表示ができるまではリストで代用
+    }
+    if (mode != AFViewModeList && mode != AFViewModeColumn) {
+        mode = AFViewModeList;
+    }
+    viewMode = mode;
+    [viewModeControl setSelectedSegment:mode];
+    [[NSUserDefaults standardUserDefaults] setObject:[NSNumber numberWithInt:mode] forKey:kViewModeDefaultsKey];
+
+    NSView *newView;
+    if (mode == AFViewModeColumn) {
+        if (columnView == nil) {
+            columnView = [[AFColumnViewController alloc] initWithFrame:[contentContainer bounds]];
+            [columnView setDelegate:self];
+        }
+        [[columnView view] setFrame:[contentContainer bounds]];
+        [columnView setRootPath:currentPath];
+        newView = [columnView view];
+    } else {
+        [listScrollView setFrame:[contentContainer bounds]];
+        newView = listScrollView;
+        [self reloadCurrentFolder];
+    }
+
+    // 入れ物の中身を入れ替える
+    NSArray *old = [[[contentContainer subviews] copy] autorelease];
+    NSEnumerator *e = [old objectEnumerator];
+    NSView *view;
+    while ((view = [e nextObject]) != nil) {
+        if (view != newView) [view removeFromSuperview];
+    }
+    if ([newView superview] != contentContainer) {
+        [contentContainer addSubview:newView];
+    }
+    [[self window] makeFirstResponder:newView];
+    [self updateStatus];
+}
+
+- (void)viewModeClicked:(id)sender
+{
+    [self setViewMode:(int)[viewModeControl selectedSegment]];
+}
+
+- (IBAction)selectViewMode:(id)sender
+{
+    [self setViewMode:(int)[sender tag]];
 }
 
 // ---------------------------------------------------------------------------
@@ -443,6 +567,9 @@ static const CGFloat kStatusBarHeight = 22.0;
 
 - (NSArray *)selectedEntries
 {
+    if (viewMode == AFViewModeColumn) {
+        return [columnView selectedEntries];
+    }
     NSMutableArray *result = [NSMutableArray array];
     NSIndexSet *rows = [listView selectedRowIndexes];
     NSUInteger index = [rows firstIndex];
@@ -483,7 +610,11 @@ static const CGFloat kStatusBarHeight = 22.0;
     if (action == @selector(goBack:)) return historyIndex > 0;
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
-    if (action == @selector(openSelection:)) return [listView numberOfSelectedRows] > 0;
+    if (action == @selector(openSelection:)) return [[self selectedEntries] count] > 0;
+    if (action == @selector(selectViewMode:)) {
+        [item setState:([item tag] == viewMode ? NSOnState : NSOffState)];
+        return [item tag] != AFViewModeIcon;   // アイコン表示はまだ無い
+    }
     return YES;
 }
 

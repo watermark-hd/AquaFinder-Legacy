@@ -27,6 +27,15 @@
 "Paste" = "ペースト";
 "Select All" = "すべてを選択";
 
+/* 表示 */
+"View" = "表示";
+"as Icons" = "アイコン";
+"as List" = "リスト";
+"as Columns" = "カラム";
+"Icon" = "アイコン";
+"List" = "リスト";
+"Column" = "カラム";
+
 /* 移動 */
 "Back" = "戻る";
 "Forward" = "進む";

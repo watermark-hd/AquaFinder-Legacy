@@ -149,6 +149,12 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     AFAddItem(editMenu, AFLocalized(@"Paste"), @selector(paste:), @"v", cmd);
     AFAddItem(editMenu, AFLocalized(@"Select All"), @selector(selectAll:), @"a", cmd);
 
+    // 表示（⌘1〜⌘3。tag が表示モード: 0=アイコン, 1=リスト, 2=カラム）
+    NSMenu *viewMenu = AFAddSubmenu(mainMenu, AFLocalized(@"View"));
+    [AFAddItem(viewMenu, AFLocalized(@"as Icons"), @selector(selectViewMode:), @"1", cmd) setTag:0];
+    [AFAddItem(viewMenu, AFLocalized(@"as List"), @selector(selectViewMode:), @"2", cmd) setTag:1];
+    [AFAddItem(viewMenu, AFLocalized(@"as Columns"), @selector(selectViewMode:), @"3", cmd) setTag:2];
+
     // 移動（Snow Leopard と同じキー）
     NSMenu *goMenu = AFAddSubmenu(mainMenu, AFLocalized(@"Go"));
     AFAddItem(goMenu, AFLocalized(@"Back"), @selector(goBack:), @"[", cmd);

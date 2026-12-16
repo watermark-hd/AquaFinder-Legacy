@@ -1,0 +1,48 @@
+// AFColumnViewController.h
+// カラム表示（NSBrowser）。Snow Leopard の Finder のカラム表示と同じ仕組み。
+//
+// NSBrowser は「この列に何行あるか」をその場で聞いてくるが、NAS ではフォルダを
+// 読むのに時間がかかる。そこで、まだ読んでいないフォルダはいったん 0 行と答えて
+// 裏で読み込み、読み終わったらその列だけ描き直す。
+
+#import "AFCompat.h"
+
+@class AFColumnViewController;
+
+@protocol AFColumnViewControllerDelegate
+// 選択や列の中身が変わったとき（タイトルやステータスバーの更新用）
+- (void)columnViewDidChange:(AFColumnViewController *)columnView;
+@end
+
+@interface AFColumnViewController : NSObject
+{
+    NSBrowser *browser;
+    NSString *rootPath;
+    NSMutableDictionary *listings;          // パス → AFFileEntry の配列
+    NSMutableDictionary *freeBytesByPath;   // パス → 空き容量
+    NSMutableSet *pendingPaths;             // 読み込み中のパス
+    id delegate;                            // retain しない
+    BOOL invalidated;
+}
+
+- (id)initWithFrame:(NSRect)frame;
+- (NSView *)view;
+- (void)setDelegate:(id)aDelegate;
+
+// 一番左の列に表示するフォルダ（サイドバーなどで移動したとき）
+- (void)setRootPath:(NSString *)path;
+
+- (NSArray *)selectedEntries;
+
+// 一番右の列に表示しているフォルダと、その中身の数・空き容量（ステータスバー用）
+- (NSString *)deepestFolderPath;
+- (NSUInteger)deepestFolderItemCount;
+- (unsigned long long)deepestFolderFreeBytes;
+
+// 読み込み済みの中身を捨てて、今の選択を保ったまま読み直す
+- (void)reload;
+
+// ウインドウを閉じるときに呼ぶ（以後の読み込み結果を無視する）
+- (void)invalidate;
+
+@end
