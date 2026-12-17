@@ -188,6 +188,9 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         // どこかでファイル操作があったら、そのフォルダを表示していれば読み直す
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(folderContentsChanged:)
                                                      name:AFFolderContentsChangedNotification object:nil];
+        // 表示中のボリュームが取り出されたら、ホームへ移る
+        [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self selector:@selector(volumeDidUnmount:)
+                                                                   name:NSWorkspaceDidUnmountNotification object:nil];
         viewMode = AFViewModeList;
         // 前回の並べ方（アイコン表示の整頓順序・リスト表示の列の見出し）
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
@@ -217,6 +220,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (void)dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
     [pendingSelectPath release];
     [quickLookURLs release];
     [watchedPath release];
@@ -1083,6 +1087,52 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     [self updateStatus];
 }
 
+// ---------------------------------------------------------------------------
+// 取り出し（⌘E）
+
+// 取り出す対象: 選んでいる項目のうちボリュームそのもの。無ければ今いるボリューム。
+- (NSArray *)volumesToEject
+{
+    NSMutableArray *result = [NSMutableArray array];
+    NSEnumerator *e = [[self selectedEntries] objectEnumerator];
+    AFFileEntry *entry;
+    while ((entry = [e nextObject]) != nil) {
+        if (AFIsEjectableVolume([entry path])) [result addObject:[entry path]];
+    }
+    if ([result count] == 0 && currentPath != nil) {
+        NSArray *parts = [currentPath pathComponents];
+        if ([parts count] >= 3 && [[parts objectAtIndex:1] isEqualToString:@"Volumes"]) {
+            NSString *root = [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, 3)]];
+            if (AFIsEjectableVolume(root)) [result addObject:root];
+        }
+    }
+    return result;
+}
+
+- (IBAction)eject:(id)sender
+{
+    NSArray *volumes = [self volumesToEject];
+    if ([volumes count] == 0) {
+        NSBeep();
+        return;
+    }
+    NSEnumerator *e = [volumes objectEnumerator];
+    NSString *path;
+    while ((path = [e nextObject]) != nil) {
+        AFEjectVolume(path);
+    }
+}
+
+- (void)volumeDidUnmount:(NSNotification *)note
+{
+    NSString *device = [[note userInfo] objectForKey:@"NSDevicePath"];
+    if (device == nil || currentPath == nil) return;
+    if ([currentPath isEqualToString:device]
+        || [currentPath hasPrefix:[device stringByAppendingString:@"/"]]) {
+        [self showPath:NSHomeDirectory() pushHistory:YES];
+    }
+}
+
 - (IBAction)moveSelectionToTrash:(id)sender
 {
     NSArray *selected = [self selectedEntries];
@@ -1171,6 +1221,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     if (action == @selector(goBack:)) return historyIndex > 0;
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
+    if (action == @selector(eject:)) return [[self volumesToEject] count] > 0;
     if (action == @selector(arrangeBy:)) {
         [item setState:([[item representedObject] isEqualToString:sortKey] ? NSOnState : NSOffState)];
         return viewMode != AFViewModeColumn;

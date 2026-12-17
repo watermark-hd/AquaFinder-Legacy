@@ -14,6 +14,13 @@
 // 分からなければ nil。メインスレッド専用。
 NSString *AFVolumeDisplayName(NSString *mountPath);
 
+// 取り出せるボリューム（起動ディスク以外）のマウント先なら YES。メインスレッド専用。
+BOOL AFIsEjectableVolume(NSString *mountPath);
+
+// ボリュームを取り出す（NAS は接続解除）。終わるのを待たずに戻り、
+// 失敗したときだけ警告を出す。
+void AFEjectVolume(NSString *mountPath);
+
 @interface AFSidebarController : NSObject
 {
     NSTableView *tableView;

@@ -3,6 +3,7 @@
 #import "AFSidebarController.h"
 #import "AFIconTextCell.h"
 #import "AFDragDrop.h"
+#import <CoreServices/CoreServices.h>
 #include <dirent.h>
 #include <sys/param.h>
 #include <sys/mount.h>
@@ -18,6 +19,7 @@
     NSString *path;     // 見出し行では nil
     NSImage *icon;
     BOOL isHeader;
+    BOOL ejectable;     // 右端に取り出しボタンを出す
 }
 + (AFSidebarItem *)headerWithTitle:(NSString *)title;
 + (AFSidebarItem *)itemWithTitle:(NSString *)title path:(NSString *)path icon:(NSImage *)icon;
@@ -78,11 +80,101 @@
 // ---------------------------------------------------------------------------
 
 static NSMutableDictionary *gVolumeNames = nil;
+static NSMutableSet *gEjectableVolumes = nil;
 
 NSString *AFVolumeDisplayName(NSString *mountPath)
 {
     return [gVolumeNames objectForKey:mountPath];
 }
+
+BOOL AFIsEjectableVolume(NSString *mountPath)
+{
+    return mountPath != nil && [gEjectableVolumes containsObject:mountPath];
+}
+
+// ---------------------------------------------------------------------------
+// 取り出し
+// FSEjectVolumeAsync / FSUnmountVolumeAsync は 10.2 からあり、終わるとメインの
+// ランループでコールバックが呼ばれる（取り出し中に画面が止まらない）。
+
+static void AFEjectFinished(FSVolumeOperation op, void *clientData, OSStatus err,
+                            FSVolumeRefNum volume, pid_t dissenter)
+{
+    NSString *name = (NSString *)clientData;
+    if (err != noErr) {
+        NSRunAlertPanel([NSString stringWithFormat:AFLocalized(@"The disk \"%@\" couldn't be ejected."), name],
+                        @"%@", AFLocalized(@"OK"), nil, nil,
+                        AFLocalized(@"One or more items on the disk may be in use."));
+    }
+    [name release];
+    FSDisposeVolumeOperation(op);
+}
+
+void AFEjectVolume(NSString *mountPath)
+{
+    if (!AFIsEjectableVolume(mountPath)) return;
+    NSString *name = AFVolumeDisplayName(mountPath);
+    if (name == nil) name = [[NSFileManager defaultManager] displayNameAtPath:mountPath];
+
+    FSRef ref;
+    FSCatalogInfo info;
+    FSVolumeOperation op;
+    if (FSPathMakeRef((const UInt8 *)[mountPath fileSystemRepresentation], &ref, NULL) != noErr
+        || FSGetCatalogInfo(&ref, kFSCatInfoVolume, &info, NULL, NULL, NULL) != noErr
+        || FSCreateVolumeOperation(&op) != noErr) {
+        NSBeep();
+        return;
+    }
+    static FSVolumeEjectUPP ejectUPP = NULL;
+    static FSVolumeUnmountUPP unmountUPP = NULL;
+    if (ejectUPP == NULL) {
+        ejectUPP = NewFSVolumeEjectUPP(AFEjectFinished);
+        unmountUPP = NewFSVolumeUnmountUPP(AFEjectFinished);
+    }
+    void *context = [name copy];   // コールバックで release する
+    OSStatus err;
+    if ([gVolumeNames objectForKey:mountPath] != nil) {
+        // NAS は「取り出す」＝接続を解除する
+        err = FSUnmountVolumeAsync(info.volume, 0, op, context, unmountUPP,
+                                   CFRunLoopGetCurrent(), kCFRunLoopCommonModes);
+    } else {
+        err = FSEjectVolumeAsync(info.volume, 0, op, context, ejectUPP,
+                                 CFRunLoopGetCurrent(), kCFRunLoopCommonModes);
+    }
+    if (err != noErr) {
+        AFEjectFinished(op, context, err, info.volume, 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 取り出しボタンのクリックを拾う表
+
+@interface AFSidebarTableView : NSTableView
+@end
+
+@interface NSObject (AFSidebarTableViewDelegate)
+- (BOOL)isEjectableRow:(NSInteger)row;
+- (void)ejectRow:(NSInteger)row;
+@end
+
+@implementation AFSidebarTableView
+
+- (void)mouseDown:(NSEvent *)event
+{
+    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSInteger row = [self rowAtPoint:point];
+    id controller = [self delegate];
+    if (row >= 0 && [controller isEjectableRow:row]) {
+        NSRect cellFrame = [self frameOfCellAtColumn:0 row:row];
+        if (NSPointInRect(point, [AFIconTextCell ejectRectForFrame:cellFrame])) {
+            [controller ejectRow:row];
+            return;
+        }
+    }
+    [super mouseDown:event];
+}
+
+@end
 
 @interface AFSidebarController (Private)
 - (void)rebuildItemsWithVolumes:(NSArray *)volumes;
@@ -134,7 +226,7 @@ static NSColor *AFSidebarBackgroundColor(void)
         [scrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
 
         NSSize contentSize = [scrollView contentSize];
-        tableView = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, contentSize.width, contentSize.height)];
+        tableView = [[AFSidebarTableView alloc] initWithFrame:NSMakeRect(0, 0, contentSize.width, contentSize.height)];
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"title"];
         AFIconTextCell *cell = [[AFIconTextCell alloc] initTextCell:@""];
         [cell setLineBreakMode:NSLineBreakByTruncatingTail];
@@ -292,6 +384,10 @@ static NSColor *AFSidebarBackgroundColor(void)
         gVolumeNames = [[NSMutableDictionary alloc] init];
     }
     [gVolumeNames removeAllObjects];
+    if (gEjectableVolumes == nil) {
+        gEjectableVolumes = [[NSMutableSet alloc] init];
+    }
+    [gEjectableVolumes removeAllObjects];
 
     NSMutableArray *devices = [NSMutableArray array];
     NSMutableArray *shared = [NSMutableArray array];
@@ -301,15 +397,20 @@ static NSColor *AFSidebarBackgroundColor(void)
         if (info->isNetwork) {
             // NAS は本物のアイコンを読みに行かず、サーバの汎用アイコンにする
             NSImage *icon = [ws iconForFileType:NSFileTypeForHFSTypeCode('srvr')];
-            [shared addObject:[AFSidebarItem itemWithTitle:info->name path:info->path icon:icon]];
+            AFSidebarItem *item = [AFSidebarItem itemWithTitle:info->name path:info->path icon:icon];
+            item->ejectable = YES;
+            [shared addObject:item];
             [gVolumeNames setObject:info->name forKey:info->path];
+            [gEjectableVolumes addObject:info->path];
         } else {
             NSString *title = info->isBoot ? [fm displayNameAtPath:@"/"] : info->name;
             AFSidebarItem *item = [AFSidebarItem itemWithTitle:title path:info->path icon:[ws iconForFile:info->path]];
             if (info->isBoot) {
                 [devices insertObject:item atIndex:0];
             } else {
+                item->ejectable = YES;
                 [devices addObject:item];
+                [gEjectableVolumes addObject:info->path];
             }
         }
     }
@@ -370,10 +471,14 @@ static NSColor *AFSidebarBackgroundColor(void)
     if (item->isHeader) {
         // 見出し: 小さい太字のグレー
         [iconCell setIcon:nil];
+        [iconCell setShowsEject:NO];
+        [iconCell setLeftInset:4.0];
         [iconCell setFont:[NSFont boldSystemFontOfSize:11.0]];
         [iconCell setTextColor:[NSColor colorWithCalibratedRed:0.44 green:0.49 blue:0.55 alpha:1.0]];
     } else {
         [iconCell setIcon:item->icon];
+        [iconCell setShowsEject:item->ejectable];
+        [iconCell setLeftInset:12.0];   // Snow Leopard のように見出しより一段下げる
         [iconCell setFont:[NSFont systemFontOfSize:12.0]];
         [iconCell setTextColor:[NSColor blackColor]];
     }
@@ -393,6 +498,18 @@ static NSColor *AFSidebarBackgroundColor(void)
     if (!item->isHeader && item->path != nil) {
         [delegate sidebar:self didSelectPath:item->path];
     }
+}
+
+- (BOOL)isEjectableRow:(NSInteger)row
+{
+    if (row < 0 || row >= (NSInteger)[items count]) return NO;
+    return ((AFSidebarItem *)[items objectAtIndex:row])->ejectable;
+}
+
+- (void)ejectRow:(NSInteger)row
+{
+    if (![self isEjectableRow:row]) return;
+    AFEjectVolume(((AFSidebarItem *)[items objectAtIndex:row])->path);
 }
 
 // ---------------------------------------------------------------------------

@@ -35,8 +35,58 @@ static const CGFloat kIconPadding = 3.0;
     return icon;
 }
 
+- (void)setShowsEject:(BOOL)flag
+{
+    showsEject = flag;
+}
+
+- (void)setLeftInset:(CGFloat)inset
+{
+    leftInset = inset;
+}
+
++ (NSRect)ejectRectForFrame:(NSRect)cellFrame
+{
+    return NSMakeRect(NSMaxX(cellFrame) - 22.0, cellFrame.origin.y, 22.0, cellFrame.size.height);
+}
+
+// 取り出しの記号（上向きの三角と、その下の横棒）
+static void AFDrawEjectGlyph(NSRect area, BOOL flipped, NSColor *color)
+{
+    CGFloat w = 10.0;
+    CGFloat x = floor(NSMidX(area) - w / 2.0);
+    CGFloat top = floor(NSMidY(area) - 5.0);   // 上下が反転した座標系での上端
+    NSBezierPath *triangle = [NSBezierPath bezierPath];
+    NSRect bar;
+    if (flipped) {
+        [triangle moveToPoint:NSMakePoint(x + w / 2.0, top)];
+        [triangle lineToPoint:NSMakePoint(x + w, top + 6.0)];
+        [triangle lineToPoint:NSMakePoint(x, top + 6.0)];
+        bar = NSMakeRect(x, top + 8.0, w, 2.0);
+    } else {
+        CGFloat t = NSMaxY(area) - (top - area.origin.y);
+        [triangle moveToPoint:NSMakePoint(x + w / 2.0, t)];
+        [triangle lineToPoint:NSMakePoint(x + w, t - 6.0)];
+        [triangle lineToPoint:NSMakePoint(x, t - 6.0)];
+        bar = NSMakeRect(x, t - 10.0, w, 2.0);
+    }
+    [triangle closePath];
+    [color set];
+    [triangle fill];
+    NSRectFill(bar);
+}
+
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView
 {
+    if (showsEject) {
+        NSRect ejectRect = [AFIconTextCell ejectRectForFrame:cellFrame];
+        NSColor *color = [self isHighlighted] ? [NSColor whiteColor]
+                                              : [NSColor colorWithCalibratedWhite:0.35 alpha:1.0];
+        AFDrawEjectGlyph(ejectRect, [controlView isFlipped], color);
+        cellFrame.size.width -= ejectRect.size.width;
+    }
+    cellFrame.origin.x += leftInset;
+    cellFrame.size.width -= leftInset;
     if (icon != nil) {
         NSRect iconRect = NSMakeRect(cellFrame.origin.x + kIconPadding,
                                      cellFrame.origin.y + floor((cellFrame.size.height - kIconSize) / 2.0),

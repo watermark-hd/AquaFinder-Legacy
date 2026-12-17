@@ -174,6 +174,7 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     unichar backspace = NSBackspaceCharacter;
     AFAddItem(fileMenu, AFLocalized(@"Move to Trash"), @selector(moveSelectionToTrash:),
               [NSString stringWithCharacters:&backspace length:1], cmd);
+    AFAddItem(fileMenu, AFLocalized(@"Eject"), @selector(eject:), @"e", cmd);
 
     // 編集（名前の入力などテキスト編集用）
     NSMenu *editMenu = AFAddSubmenu(mainMenu, AFLocalized(@"Edit"));

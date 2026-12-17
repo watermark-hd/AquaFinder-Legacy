@@ -147,3 +147,8 @@
 "%d item, %@ available" = "%d 項目、%@ 空き";
 "%d items, %@ available" = "%d 項目、%@ 空き";
 "The folder can't be opened." = "このフォルダを開けません。";
+
+/* 取り出し */
+"Eject" = "取り出す";
+"The disk \"%@\" couldn't be ejected." = "ディスク“%@”を取り出せませんでした。";
+"One or more items on the disk may be in use." = "ディスク上の項目が使用中の可能性があります。";
