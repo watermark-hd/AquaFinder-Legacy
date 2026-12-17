@@ -28,6 +28,7 @@ static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
 @interface AFIconView (Private)
 - (void)recalculateLayout;
 - (NSRect)cellRectAtIndex:(NSUInteger)index;
+- (NSRect)iconRectInCell:(NSRect)cell;
 - (NSUInteger)indexAtPoint:(NSPoint)point;
 - (void)scrollIndexToVisible:(NSUInteger)index;
 - (void)selectionChanged;
@@ -100,6 +101,15 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
     [self recalculateLayout];
     [self scrollSelectionToVisible];
     [self setNeedsDisplay:YES];
+}
+
+- (NSRect)nameEditingRectForIndex:(NSUInteger)index
+{
+    NSRect cell = [self cellRectAtIndex:index];
+    NSRect iconRect = [self iconRectInCell:cell];
+    NSFont *font = [NSFont systemFontOfSize:kLabelFontSize];
+    CGFloat lineHeight = ceil([font ascender] - [font descender] + 1);
+    return NSMakeRect(cell.origin.x + 2, NSMaxY(iconRect) + 3, cell.size.width - 4, lineHeight * 2 + 6);
 }
 
 - (void)setDelegate:(id)aDelegate

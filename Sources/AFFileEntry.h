@@ -64,7 +64,8 @@
 // 並べ替え（同じ値なら名前順）。サイズ順ではフォルダはファイルより前
 - (NSComparisonResult)compareByDate:(AFFileEntry *)other;
 - (NSComparisonResult)compareBySize:(AFFileEntry *)other;
-- (NSComparisonResult)compareByKind:(AFFileEntry *)other;   // メインスレッド専用（種類を問い合わせる）
+- (NSComparisonResult)compareByKind:(AFFileEntry *)other;
+- (NSComparisonResult)compareByLabel:(AFFileEntry *)other;   // メインスレッド専用（種類を問い合わせる）
 
 @end
 
@@ -74,7 +75,7 @@
 // メインスレッド専用。
 NSArray *AFEntriesWithLocalizedNames(NSArray *entries, NSString *parentPath);
 
-// key は "name" / "date" / "size" / "kind"。メインスレッド専用
+// key は "name" / "date" / "size" / "kind" / "label"。メインスレッド専用
 NSArray *AFSortEntries(NSArray *entries, NSString *key, BOOL ascending);
 
 // 本物のアイコンを裏のスレッドで作る。少しずつメインスレッドで entries に反映し、

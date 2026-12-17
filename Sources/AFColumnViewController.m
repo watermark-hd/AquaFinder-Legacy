@@ -62,6 +62,11 @@
             [NSApp sendAction:@selector(openSelection:) to:nil from:self];
             return;
         }
+        if ((c == '\r' || c == 3) && mods == 0) {
+            // Return で名前をその場で編集（Finder と同じ）
+            [NSApp sendAction:@selector(renameSelection:) to:nil from:self];
+            return;
+        }
     }
     [super keyDown:event];
 }
@@ -502,6 +507,16 @@
     if (column < 0) return [NSArray array];
     NSArray *list = [self entriesForColumn:column];
     return list != nil ? list : [NSArray array];
+}
+
+- (NSMatrix *)matrixOfSingleSelection:(NSInteger *)row
+{
+    NSInteger column = [browser selectedColumn];
+    if (column < 0) return nil;
+    NSMatrix *matrix = [browser matrixInColumn:column];
+    if ([[matrix selectedCells] count] != 1) return nil;
+    *row = [matrix selectedRow];
+    return *row >= 0 ? matrix : nil;
 }
 
 - (NSString *)folderPathForMatrix:(NSMatrix *)matrix

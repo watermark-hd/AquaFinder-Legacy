@@ -43,6 +43,8 @@
 "Orange" = "オレンジ";
 "Label:" = "ラベル:";
 "Icon size" = "アイコンのサイズ";
+"Arrange By" = "整頓順序";
+"Label" = "ラベル";
 "Stopping..." = "停止中…";
 "Stop" = "停止";
 "Copying \"%@\" to \"%@\"" = "「%@」を「%@」にコピー中";

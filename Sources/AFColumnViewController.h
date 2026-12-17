@@ -39,6 +39,9 @@
 // 選んでいる項目が並んでいる列の中身（Quick Look で前後を先に読む用）
 - (NSArray *)entriesOfSelectedColumn;
 
+// 選んでいる項目が1つなら、その列（NSMatrix）と行。名前をその場で編集する用
+- (NSMatrix *)matrixOfSingleSelection:(NSInteger *)row;
+
 // 列（NSMatrix）が表示しているフォルダ（ドロップ先を決める用）
 - (NSString *)folderPathForMatrix:(NSMatrix *)matrix;
 // ドロップの判断と処理を任せる相手（ウインドウコントローラ）

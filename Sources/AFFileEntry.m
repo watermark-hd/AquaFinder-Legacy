@@ -293,6 +293,18 @@ static BOOL AFExtensionIsPackage(NSString *extension)
     return [self compareByName:other];
 }
 
+- (NSComparisonResult)compareByLabel:(AFFileEntry *)other
+{
+    // ラベルの付いたものが先、ラベルなしは最後
+    int a = label, b = [other labelIndex];
+    if (a != b) {
+        if (a == 0) return NSOrderedDescending;
+        if (b == 0) return NSOrderedAscending;
+        return a < b ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return [self compareByName:other];
+}
+
 - (NSComparisonResult)compareByKind:(AFFileEntry *)other
 {
     NSComparisonResult result = [[self kind] compare:[other kind] options:NSCaseInsensitiveSearch];
@@ -325,6 +337,7 @@ NSArray *AFSortEntries(NSArray *entries, NSString *key, BOOL ascending)
     if ([key isEqualToString:@"date"]) selector = @selector(compareByDate:);
     else if ([key isEqualToString:@"size"]) selector = @selector(compareBySize:);
     else if ([key isEqualToString:@"kind"]) selector = @selector(compareByKind:);
+    else if ([key isEqualToString:@"label"]) selector = @selector(compareByLabel:);
 
     NSArray *sorted = [entries sortedArrayUsingSelector:selector];
     if (ascending) {
@@ -356,8 +369,102 @@ static NSBitmapImageRep *AFBitmapFromIconRef(IconRef iconRef, int pixels)
     return rep;
 }
 
+// ---------------------------------------------------------------------------
+// 画像ファイルのアイコンプレビュー（縮小版の画像をアイコンにする。Snow Leopard の Finder と同じ）
+
+static BOOL AFIsThumbnailExtension(NSString *extension)
+{
+    static NSSet *extensions = nil;
+    if (extensions == nil) {
+        extensions = [[NSSet alloc] initWithObjects:
+            @"jpg", @"jpeg", @"jpe", @"png", @"gif", @"tif", @"tiff", @"bmp", @"psd", @"jp2",
+            @"crw", @"cr2", @"nef", @"orf", @"raf", @"mrw", @"dng", @"arw", @"pef", @"srf",
+            @"heic", @"webp", nil];
+    }
+    return [extensions containsObject:[extension lowercaseString]];
+}
+
+// 正方形 pixels の中に、縦横比を保って画像を置く。大きいときは白い縁と影を付ける（写真らしく）
+static NSBitmapImageRep *AFFramedThumbnail(CGImageRef image, int pixels)
+{
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL pixelsWide:pixels pixelsHigh:pixels bitsPerSample:8
+                 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
+                     bytesPerRow:pixels * 4 bitsPerPixel:32] autorelease];
+    if (rep == nil) return nil;
+    memset([rep bitmapData], 0, pixels * pixels * 4);
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate([rep bitmapData], pixels, pixels, 8, pixels * 4,
+                                                 colorSpace, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(colorSpace);
+    if (context == NULL) return nil;
+
+    BOOL framed = pixels >= 32;
+    CGFloat border = framed ? (pixels >= 128 ? 3 : (pixels >= 64 ? 2 : 1)) : 0;
+    CGFloat margin = framed ? floor(pixels * 0.06) + border : 0;
+    CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    CGFloat area = pixels - margin * 2;
+    CGFloat scale = area / (w > h ? w : h);
+    CGFloat dw = floor(w * scale), dh = floor(h * scale);
+    CGRect imageRect = CGRectMake(floor((pixels - dw) / 2), floor((pixels - dh) / 2), dw, dh);
+
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    if (framed) {
+        // 白い縁（影付き）
+        CGContextSaveGState(context);
+        CGFloat shadowColor[4] = { 0, 0, 0, 0.45 };
+        CGColorSpaceRef shadowSpace = CGColorSpaceCreateDeviceRGB();
+        CGColorRef shadow = CGColorCreate(shadowSpace, shadowColor);
+        CGContextSetShadowWithColor(context, CGSizeMake(0, -border), border * 1.5, shadow);
+        CGColorRelease(shadow);
+        CGColorSpaceRelease(shadowSpace);
+        CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+        CGContextFillRect(context, CGRectInset(imageRect, -border, -border));
+        CGContextRestoreGState(context);
+    }
+    CGContextDrawImage(context, imageRect, image);
+    CGContextRelease(context);
+    return rep;
+}
+
+static NSImage *AFThumbnailIconForPath(NSString *path, BOOL highResolution, int maxPoints)
+{
+    CGImageSourceRef source = CGImageSourceCreateWithURL((CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    if (source == NULL) return nil;
+    int largest = (maxPoints > 64 ? 128 : 64) * (highResolution ? 2 : 1);
+    // カメラの JPEG などに埋め込まれた小さなサムネイルがあればそれを使う（全体を展開しないので速い）
+    NSDictionary *options = [NSDictionary dictionaryWithObjectsAndKeys:
+        (id)kCFBooleanTrue, (NSString *)kCGImageSourceCreateThumbnailFromImageIfAbsent,
+        (id)kCFBooleanTrue, (NSString *)kCGImageSourceCreateThumbnailWithTransform,
+        [NSNumber numberWithInt:largest], (NSString *)kCGImageSourceThumbnailMaxPixelSize,
+        nil];
+    CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, (CFDictionaryRef)options);
+    CFRelease(source);
+    if (thumbnail == NULL) return nil;
+
+    NSImage *image = [[[NSImage alloc] initWithSize:NSMakeSize(64, 64)] autorelease];
+    int points[3] = { 16, 64, 128 };
+    int count = (maxPoints > 64) ? 3 : 2;
+    int i, scale;
+    for (i = 0; i < count; i++) {
+        for (scale = 1; scale <= (highResolution ? 2 : 1); scale++) {
+            NSBitmapImageRep *rep = AFFramedThumbnail(thumbnail, points[i] * scale);
+            if (rep == nil) continue;
+            [rep setSize:NSMakeSize(points[i], points[i])];
+            [image addRepresentation:rep];
+        }
+    }
+    CGImageRelease(thumbnail);
+    return [[image representations] count] > 0 ? image : nil;
+}
+
 static NSImage *AFIconImageForPath(NSString *path, BOOL highResolution, int maxPoints)
 {
+    if (AFIsThumbnailExtension([path pathExtension])) {
+        NSImage *thumbnail = AFThumbnailIconForPath(path, highResolution, maxPoints);
+        if (thumbnail != nil) return thumbnail;
+    }
+
     FSRef ref;
     if (FSPathMakeRef((const UInt8 *)[path fileSystemRepresentation], &ref, NULL) != noErr) return nil;
     IconRef iconRef = NULL;

@@ -28,6 +28,8 @@
 - (void)selectEntriesWithPaths:(NSSet *)paths;
 - (void)scrollSelectionToVisible;
 - (CGFloat)iconSize;
+// 名前をその場で編集するときの入力欄の位置（名前の部分を、セルの幅いっぱいに広げたもの）
+- (NSRect)nameEditingRectForIndex:(NSUInteger)index;
 - (void)setIconSize:(CGFloat)size;
 
 @end

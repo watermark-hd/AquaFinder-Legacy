@@ -14,11 +14,14 @@
 #import "AFDragDrop.h"
 #import "AFPreviewPanel.h"
 #import "AFFolderWatcher.h"
+#import "AFInlineNameEditor.h"
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
 static NSString * const kViewModeItemID = @"AFViewModeItem";
 static NSString * const kViewModeDefaultsKey = @"AFViewMode";
 static NSString * const kIconSizeDefaultsKey = @"AFIconSize";
+static NSString * const kSortKeyDefaultsKey = @"AFSortKey";
+static NSString * const kSortAscendingDefaultsKey = @"AFSortAscending";
 static const CGFloat kSidebarWidth = 170.0;
 static const CGFloat kStatusBarHeight = 22.0;
 
@@ -186,8 +189,13 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(folderContentsChanged:)
                                                      name:AFFolderContentsChangedNotification object:nil];
         viewMode = AFViewModeList;
-        sortKey = [@"name" retain];
-        sortAscending = YES;
+        // 前回の並べ方（アイコン表示の整頓順序・リスト表示の列の見出し）
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        NSString *savedKey = [defaults stringForKey:kSortKeyDefaultsKey];
+        NSArray *keys = [NSArray arrayWithObjects:@"name", @"date", @"size", @"kind", @"label", nil];
+        sortKey = [([keys containsObject:savedKey] ? savedKey : @"name") copy];
+        sortAscending = [defaults objectForKey:kSortAscendingDefaultsKey] != nil
+            ? [defaults boolForKey:kSortAscendingDefaultsKey] : YES;
         [self buildToolbar];
         [self buildContent];
         [window center];
@@ -498,6 +506,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (void)showPath:(NSString *)path pushHistory:(BOOL)push
 {
     if (path == nil) return;
+    [AFInlineNameEditor finishEditing];
     path = [path stringByStandardizingPath];
 
     if (push) {
@@ -731,6 +740,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 
 - (void)setViewMode:(int)mode
 {
+    [AFInlineNameEditor finishEditing];
     if (mode != AFViewModeIcon && mode != AFViewModeList && mode != AFViewModeColumn) {
         mode = AFViewModeList;
     }
@@ -956,7 +966,34 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         }
         return;
     }
-    [AFRenameSheet beginWithName:[[entry path] lastPathComponent] forWindow:[self window]
+    NSString *fileName = [[entry path] lastPathComponent];
+    // アイコン表示: アイコンの下の名前をその場で編集する（Finder と同じ）
+    if (viewMode == AFViewModeIcon) {
+        NSUInteger index = [entries indexOfObjectIdenticalTo:entry];
+        if (index != NSNotFound) {
+            [iconView scrollSelectionToVisible];
+            [AFInlineNameEditor editName:fileName inView:iconView rect:[iconView nameEditingRectForIndex:index]
+                               multiline:YES target:self action:@selector(renameSheetDidEnd:context:)
+                                 context:[entry path]];
+            return;
+        }
+    }
+    // カラム表示: 行の名前の部分をその場で編集する
+    if (viewMode == AFViewModeColumn) {
+        NSInteger row = -1;
+        NSMatrix *matrix = [columnView matrixOfSingleSelection:&row];
+        if (matrix != nil) {
+            [matrix scrollCellToVisibleAtRow:row column:0];
+            NSRect cellFrame = [matrix cellFrameAtRow:row column:0];
+            // アイコン（16px）の右から、右端の三角の手前まで
+            NSRect rect = NSMakeRect(NSMinX(cellFrame) + 22, NSMinY(cellFrame),
+                                     cellFrame.size.width - 22 - 14, cellFrame.size.height);
+            [AFInlineNameEditor editName:fileName inView:matrix rect:rect multiline:NO
+                                  target:self action:@selector(renameSheetDidEnd:context:) context:[entry path]];
+            return;
+        }
+    }
+    [AFRenameSheet beginWithName:fileName forWindow:[self window]
                           target:self selector:@selector(renameSheetDidEnd:context:) context:[entry path]];
 }
 
@@ -1134,6 +1171,10 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     if (action == @selector(goBack:)) return historyIndex > 0;
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
+    if (action == @selector(arrangeBy:)) {
+        [item setState:([[item representedObject] isEqualToString:sortKey] ? NSOnState : NSOffState)];
+        return viewMode != AFViewModeColumn;
+    }
     if (action == @selector(applyLabel:)) {
         NSArray *selected = [self selectedEntries];
         BOOL all = [selected count] > 0;
@@ -1496,8 +1537,24 @@ NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
     [self applySort];
 }
 
+// 表示 > 整頓順序
+- (IBAction)arrangeBy:(id)sender
+{
+    NSString *key = [sender representedObject];
+    if (key == nil) return;
+    [sortKey release];
+    sortKey = [key copy];
+    // 日付とサイズは新しい順・大きい順（Finder と同じ）
+    sortAscending = !([key isEqualToString:@"date"] || [key isEqualToString:@"size"]);
+    [self applySort];
+}
+
 - (void)applySort
 {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:sortKey forKey:kSortKeyDefaultsKey];
+    [defaults setBool:sortAscending forKey:kSortAscendingDefaultsKey];
+
     NSArray *selected = [self selectedEntries];
     NSArray *sorted = AFSortEntries(entries, sortKey, sortAscending);
     [entries release];

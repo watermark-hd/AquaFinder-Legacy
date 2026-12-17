@@ -190,6 +190,17 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     [AFAddItem(viewMenu, AFLocalized(@"as Icons"), @selector(selectViewMode:), @"1", cmd) setTag:0];
     [AFAddItem(viewMenu, AFLocalized(@"as List"), @selector(selectViewMode:), @"2", cmd) setTag:1];
     [AFAddItem(viewMenu, AFLocalized(@"as Columns"), @selector(selectViewMode:), @"3", cmd) setTag:2];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    // 整頓順序（アイコン表示の並び。リスト表示の列の見出しでの並べ替えと同じもの）
+    NSMenuItem *arrangeItem = [viewMenu addItemWithTitle:AFLocalized(@"Arrange By") action:NULL keyEquivalent:@""];
+    NSMenu *arrangeMenu = [[[NSMenu alloc] initWithTitle:AFLocalized(@"Arrange By")] autorelease];
+    NSUInteger ctrlCmd = NSControlKeyMask | NSCommandKeyMask;
+    [AFAddItem(arrangeMenu, AFLocalized(@"Name"), @selector(arrangeBy:), @"1", ctrlCmd) setRepresentedObject:@"name"];
+    [AFAddItem(arrangeMenu, AFLocalized(@"Date Modified"), @selector(arrangeBy:), @"2", ctrlCmd) setRepresentedObject:@"date"];
+    [AFAddItem(arrangeMenu, AFLocalized(@"Size"), @selector(arrangeBy:), @"4", ctrlCmd) setRepresentedObject:@"size"];
+    [AFAddItem(arrangeMenu, AFLocalized(@"Kind"), @selector(arrangeBy:), @"5", ctrlCmd) setRepresentedObject:@"kind"];
+    [AFAddItem(arrangeMenu, AFLocalized(@"Label"), @selector(arrangeBy:), @"6", ctrlCmd) setRepresentedObject:@"label"];
+    [arrangeItem setSubmenu:arrangeMenu];
 
     // 移動（Snow Leopard と同じキー）
     NSMenu *goMenu = AFAddSubmenu(mainMenu, AFLocalized(@"Go"));

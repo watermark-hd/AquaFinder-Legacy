@@ -74,7 +74,8 @@ enum {
 - (IBAction)moveSelectionToTrash:(id)sender;
 - (IBAction)getInfo:(id)sender;
 - (IBAction)toggleQuickLook:(id)sender;
-- (IBAction)applyLabel:(id)sender;          // メニュー項目の tag がラベルの番号     // スペースキー・⌘Y
+- (IBAction)applyLabel:(id)sender;
+- (IBAction)arrangeBy:(id)sender;           // メニュー項目の representedObject が並べ方          // メニュー項目の tag がラベルの番号     // スペースキー・⌘Y
 - (IBAction)copy:(id)sender;
 - (IBAction)paste:(id)sender;     // メニュー項目の tag が表示モード
 
