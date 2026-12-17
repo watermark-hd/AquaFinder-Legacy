@@ -38,6 +38,8 @@ static NSArray *AFTypeIcons(NSString *typeKey, NSString *fileType)
     return icons;
 }
 
+static BOOL AFIsThumbnailExtension(NSString *extension);
+
 @interface AFFileEntry (Private)
 - (NSArray *)typeIcons;
 - (NSImage *)typeIconOfSize:(CGFloat)points;
@@ -76,6 +78,7 @@ static NSArray *AFTypeIcons(NSString *typeKey, NSString *fileType)
 
 - (int)labelIndex { return label; }
 - (void)setLabelIndex:(int)aLabel { label = aLabel; }
+- (void)setTypeIconIsExact:(BOOL)flag { typeIconIsExact = flag; }
 
 - (NSString *)path { return path; }
 - (NSString *)name { return name; }
@@ -142,7 +145,7 @@ static BOOL AFExtensionIsPackage(NSString *extension)
         baseIcon = [[icons objectAtIndex:0] retain];
         icon = [[icons objectAtIndex:1] retain];
         largeIcon = [[icons objectAtIndex:2] retain];
-        iconIsFinal = onNetworkVolume;
+        iconIsFinal = onNetworkVolume || typeIconIsExact;
     }
     return baseIcon;
 }
@@ -162,7 +165,7 @@ static BOOL AFExtensionIsPackage(NSString *extension)
 
 - (BOOL)needsIconLoad
 {
-    if (onNetworkVolume) return NO;
+    if (onNetworkVolume || typeIconIsExact) return NO;
     [self baseIcon];   // キャッシュにあればここで本物になる
     // 本物でも、今のアイコン表示のサイズに対して粗ければ作り直す
     return !iconIsFinal || iconPoints < gRequiredIconPoints;
@@ -617,6 +620,43 @@ static BOOL AFReadFinderInfo(const char *path, unsigned char *info)
     if (getattrlist(path, &attrs, &buffer, sizeof(buffer), FSOPT_NOFOLLOW) != 0) return NO;
     memcpy(info, buffer.finderInfo, 32);
     return YES;
+}
+
+// 中身のアイコンが特別なフォルダ（ホーム・デスクトップ・書類・アプリケーションなど）が入る場所
+static BOOL AFParentHasSpecialFolders(NSString *parent)
+{
+    static NSSet *parents = nil;
+    if (parents == nil) {
+        NSString *home = NSHomeDirectory();
+        parents = [[NSSet alloc] initWithObjects:@"/", @"/Users", @"/Volumes", @"/Applications",
+                   @"/Applications/Utilities", @"/Library", @"/System", @"/System/Library",
+                   home, [home stringByAppendingPathComponent:@"Public"],
+                   [home stringByAppendingPathComponent:@"Library"], nil];
+    }
+    return [parents containsObject:parent];
+}
+
+void AFReadFinderInfoForEntry(AFFileEntry *entry, BOOL isSymlink)
+{
+    NSString *path = [entry path];
+    unsigned char info[32];
+    if (!AFReadFinderInfo([path fileSystemRepresentation], info)) return;
+    unsigned flags = ((unsigned)info[8] << 8) | info[9];
+    [entry setLabelIndex:(int)((flags >> 1) & 7)];
+
+    // 本物を読まないといけないもの: リンク（矢印の印）、カスタムアイコン、エイリアス
+    if (isSymlink || (flags & 0x0400) || (flags & 0x8000)) return;
+    NSString *extension = [path pathExtension];
+    if ([entry isDirectory]) {
+        // 拡張子のない普通のフォルダ（パッケージや特別なフォルダは除く）
+        if ([extension length] > 0) return;
+        if (AFParentHasSpecialFolders([path stringByDeletingLastPathComponent])) return;
+    } else {
+        // 拡張子があり、種類・クリエータのコードが付いていない書類（画像は縮小版を作る）
+        if ([extension length] == 0 || AFIsThumbnailExtension(extension)) return;
+        if (memcmp(info, "\0\0\0\0\0\0\0\0", 8) != 0) return;
+    }
+    [entry setTypeIconIsExact:YES];
 }
 
 int AFReadLabelAtPath(const char *path)

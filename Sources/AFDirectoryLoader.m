@@ -120,7 +120,8 @@
                 continue;
             }
             // シンボリックリンクは、リンク先がフォルダかどうかで扱いを決める
-            if (S_ISLNK(st.st_mode)) {
+            BOOL isSymlink = S_ISLNK(st.st_mode);
+            if (isSymlink) {
                 struct stat target;
                 if (stat([fullPath fileSystemRepresentation], &target) == 0) {
                     st.st_mode = target.st_mode;
@@ -138,7 +139,7 @@
                                                    onNetworkVolume:isNetwork];
             // ラベルの色はローカルだけ（NAS では1件ごとに通信が増えるので読まない）
             if (!isNetwork) {
-                [entry setLabelIndex:AFReadLabelAtPath([fullPath fileSystemRepresentation])];
+                AFReadFinderInfoForEntry(entry, isSymlink);
             }
             [entries addObject:entry];
             [entry release];

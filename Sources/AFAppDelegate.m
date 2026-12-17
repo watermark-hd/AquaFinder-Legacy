@@ -145,6 +145,7 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     [fileMenu addItem:[NSMenuItem separatorItem]];
     AFAddItem(fileMenu, AFLocalized(@"Duplicate"), @selector(duplicateSelection:), @"d", cmd);
     AFAddItem(fileMenu, AFLocalized(@"Rename..."), @selector(renameSelection:), @"", 0);
+    AFAddItem(fileMenu, AFLocalized(@"Add to Sidebar"), @selector(addToSidebar:), @"t", cmd);
     [fileMenu addItem:[NSMenuItem separatorItem]];
     // ラベル（Finder の色の並び: なし・レッド・オレンジ・イエロー・グリーン・ブルー・パープル・グレイ）
     NSMenuItem *labelItem = [fileMenu addItemWithTitle:AFLocalized(@"Label:") action:NULL keyEquivalent:@""];

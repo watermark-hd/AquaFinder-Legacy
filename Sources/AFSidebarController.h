@@ -21,12 +21,18 @@ BOOL AFIsEjectableVolume(NSString *mountPath);
 // 失敗したときだけ警告を出す。
 void AFEjectVolume(NSString *mountPath);
 
+// サイドバーの「場所」に加える（すでにあるものは加えない）。全ウインドウのサイドバーに反映される。
+void AFAddSidebarPlaces(NSArray *paths);
+
 @interface AFSidebarController : NSObject
 {
     NSTableView *tableView;
     NSScrollView *scrollView;
     NSMutableArray *items;      // AFSidebarItem（見出し行も含む）
-    NSArray *placeItems;        // 「場所」の固定項目
+    NSArray *placeItems;        // 「場所」の項目（表示できるものだけ）
+    NSArray *lastVolumes;       // 最後に調べたボリューム（AFVolumeInfo）
+    NSInteger firstPlaceRow;    // 「場所」の最初の項目の行
+    NSString *draggedPlacePath; // サイドバーからドラッグ中の項目
     id delegate;                // retain しない（ウインドウ側が持ち主）
     BOOL suppressSelectionCallback;
     int scanGeneration;

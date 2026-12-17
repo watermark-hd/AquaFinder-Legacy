@@ -1123,6 +1123,32 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     }
 }
 
+// ---------------------------------------------------------------------------
+// サイドバーに追加（⌘T）: 選んでいるフォルダ。何も選んでいなければ今いるフォルダ。
+
+- (NSArray *)foldersToAddToSidebar
+{
+    NSMutableArray *result = [NSMutableArray array];
+    NSArray *selected = [self selectedEntries];
+    NSEnumerator *e = [selected objectEnumerator];
+    AFFileEntry *entry;
+    while ((entry = [e nextObject]) != nil) {
+        if ([entry isFolder]) [result addObject:[entry path]];
+    }
+    if ([selected count] == 0 && currentPath != nil) [result addObject:currentPath];
+    return result;
+}
+
+- (IBAction)addToSidebar:(id)sender
+{
+    NSArray *folders = [self foldersToAddToSidebar];
+    if ([folders count] == 0) {
+        NSBeep();
+        return;
+    }
+    AFAddSidebarPlaces(folders);
+}
+
 - (void)volumeDidUnmount:(NSNotification *)note
 {
     NSString *device = [[note userInfo] objectForKey:@"NSDevicePath"];
@@ -1222,6 +1248,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
     if (action == @selector(eject:)) return [[self volumesToEject] count] > 0;
+    if (action == @selector(addToSidebar:)) return [[self foldersToAddToSidebar] count] > 0;
     if (action == @selector(arrangeBy:)) {
         [item setState:([[item representedObject] isEqualToString:sortKey] ? NSOnState : NSOffState)];
         return viewMode != AFViewModeColumn;

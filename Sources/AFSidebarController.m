@@ -147,6 +147,82 @@ void AFEjectVolume(NSString *mountPath)
 }
 
 // ---------------------------------------------------------------------------
+// 「場所」の一覧（パスの配列）は defaults に保存する
+
+static NSString *const kPlacesDefaultsKey = @"AFSidebarPlaces";
+static NSString *const AFSidebarPlacesChangedNotification = @"AFSidebarPlacesChanged";
+static NSString *const AFSidebarRowPboardType = @"AFSidebarPlaceRowPboardType";
+
+static NSArray *AFSidebarPlaces(void)
+{
+    NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:kPlacesDefaultsKey];
+    if (saved != nil) return saved;
+
+    // 初期値: ホーム・デスクトップ・書類・アプリケーション
+    NSMutableArray *paths = [NSMutableArray array];
+    [paths addObject:NSHomeDirectory()];
+    NSArray *found = NSSearchPathForDirectoriesInDomains(NSDesktopDirectory, NSUserDomainMask, YES);
+    if ([found count] > 0) [paths addObject:[found objectAtIndex:0]];
+    found = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    if ([found count] > 0) [paths addObject:[found objectAtIndex:0]];
+    [paths addObject:@"/Applications"];
+    return paths;
+}
+
+static void AFSetSidebarPlaces(NSArray *paths)
+{
+    [[NSUserDefaults standardUserDefaults] setObject:paths forKey:kPlacesDefaultsKey];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AFSidebarPlacesChangedNotification object:nil];
+}
+
+// paths を beforePath の前に入れる（nil なら最後）。すでにあるものはその位置へ移す。
+static void AFInsertSidebarPlaces(NSArray *paths, NSString *beforePath)
+{
+    NSMutableArray *places = [[AFSidebarPlaces() mutableCopy] autorelease];
+    NSEnumerator *e = [paths objectEnumerator];
+    NSString *p;
+    while ((p = [e nextObject]) != nil) {
+        if (![p isEqualToString:beforePath]) [places removeObject:p];
+    }
+    NSUInteger index = beforePath != nil ? [places indexOfObject:beforePath] : NSNotFound;
+    if (index == NSNotFound) index = [places count];
+    e = [paths objectEnumerator];
+    while ((p = [e nextObject]) != nil) {
+        if ([places containsObject:p]) continue;   // beforePath 自身
+        [places insertObject:p atIndex:index++];
+    }
+    AFSetSidebarPlaces(places);
+}
+
+void AFAddSidebarPlaces(NSArray *paths)
+{
+    NSMutableArray *added = [NSMutableArray array];
+    NSArray *places = AFSidebarPlaces();
+    NSEnumerator *e = [paths objectEnumerator];
+    NSString *p;
+    while ((p = [e nextObject]) != nil) {
+        p = [p stringByStandardizingPath];
+        if (![places containsObject:p] && ![added containsObject:p]) [added addObject:p];
+    }
+    if ([added count] > 0) AFInsertSidebarPlaces(added, nil);
+}
+
+static void AFRemoveSidebarPlace(NSString *path)
+{
+    NSMutableArray *places = [[AFSidebarPlaces() mutableCopy] autorelease];
+    [places removeObject:path];
+    AFSetSidebarPlaces(places);
+}
+
+// 「場所」に入れられるのはフォルダだけ（アプリなどのパッケージは除く）
+static BOOL AFIsPlainFolder(NSString *path)
+{
+    BOOL isDir = NO;
+    return [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir
+        && ![[NSWorkspace sharedWorkspace] isFilePackageAtPath:path];
+}
+
+// ---------------------------------------------------------------------------
 // 取り出しボタンのクリックを拾う表
 
 @interface AFSidebarTableView : NSTableView
@@ -155,6 +231,9 @@ void AFEjectVolume(NSString *mountPath)
 @interface NSObject (AFSidebarTableViewDelegate)
 - (BOOL)isEjectableRow:(NSInteger)row;
 - (void)ejectRow:(NSInteger)row;
+- (NSMenu *)menuForRow:(NSInteger)row;
+- (BOOL)isDraggingPlace;
+- (void)placeDragEndedAt:(NSPoint)screenPoint operation:(NSDragOperation)operation inside:(BOOL)inside;
 @end
 
 @implementation AFSidebarTableView
@@ -174,6 +253,50 @@ void AFEjectVolume(NSString *mountPath)
     [super mouseDown:event];
 }
 
+// 右クリック（control-クリック）で「サイドバーから取り除く」
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSInteger row = [self rowAtPoint:point];
+    if (row < 0) return nil;
+    return [(id)[self delegate] menuForRow:row];
+}
+
+// 「場所」の並べ替えは同じ表の中だけ
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)isLocal
+{
+    return isLocal ? (NSDragOperationMove | NSDragOperationGeneric) : NSDragOperationNone;
+}
+
+// ドラッグ中、サイドバーの外に出たら「煙」のカーソルにする（離すと消えることを示す）
+- (void)draggedImage:(NSImage *)image movedTo:(NSPoint)screenPoint
+{
+    if ([NSTableView instancesRespondToSelector:@selector(draggedImage:movedTo:)]) {
+        [super draggedImage:image movedTo:screenPoint];
+    }
+    if (![(id)[self delegate] isDraggingPlace]) return;
+    NSRect visible = [self convertRect:[self visibleRect] toView:nil];
+    visible.origin = [[self window] convertBaseToScreen:visible.origin];
+    if (NSPointInRect([NSEvent mouseLocation], visible)) {
+        [[NSCursor arrowCursor] set];
+    } else {
+        [[NSCursor disappearingItemCursor] set];
+    }
+}
+
+// サイドバーの外に落としたら、その項目を取り除く（Finder と同じ）
+- (void)draggedImage:(NSImage *)image endedAt:(NSPoint)screenPoint operation:(NSDragOperation)operation
+{
+    if ([NSTableView instancesRespondToSelector:@selector(draggedImage:endedAt:operation:)]) {
+        [super draggedImage:image endedAt:screenPoint operation:operation];
+    }
+    NSRect visible = [self convertRect:[self visibleRect] toView:nil];
+    visible.origin = [[self window] convertBaseToScreen:visible.origin];
+    NSPoint mouse = [NSEvent mouseLocation];
+    [(id)[self delegate] placeDragEndedAt:mouse operation:operation inside:NSPointInRect(mouse, visible)];
+    [[NSCursor arrowCursor] set];
+}
+
 @end
 
 @interface AFSidebarController (Private)
@@ -188,23 +311,35 @@ static NSColor *AFSidebarBackgroundColor(void)
     return [NSColor colorWithCalibratedRed:0.867 green:0.894 blue:0.918 alpha:1.0];
 }
 
-- (NSArray *)makePlaceItems
+// 「場所」の行を作る。/Volumes の下はマウントされているときだけ出し、
+// NAS の中はディスクに触らない（応答しない NAS で止まらないように）。
+- (NSArray *)makePlaceItemsWithVolumes:(NSArray *)volumes
 {
     NSWorkspace *ws = [NSWorkspace sharedWorkspace];
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray *list = [NSMutableArray array];
-    NSMutableArray *paths = [NSMutableArray array];
 
-    [paths addObject:NSHomeDirectory()];
-    NSArray *found = NSSearchPathForDirectoriesInDomains(NSDesktopDirectory, NSUserDomainMask, YES);
-    if ([found count] > 0) [paths addObject:[found objectAtIndex:0]];
-    found = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    if ([found count] > 0) [paths addObject:[found objectAtIndex:0]];
-    [paths addObject:@"/Applications"];
-
-    NSEnumerator *e = [paths objectEnumerator];
+    NSEnumerator *e = [AFSidebarPlaces() objectEnumerator];
     NSString *p;
     while ((p = [e nextObject]) != nil) {
+        NSArray *parts = [p pathComponents];
+        if ([parts count] >= 3 && [[parts objectAtIndex:1] isEqualToString:@"Volumes"]) {
+            NSString *root = [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, 3)]];
+            AFVolumeInfo *volume = nil;
+            NSEnumerator *ve = [volumes objectEnumerator];
+            AFVolumeInfo *v;
+            while ((v = [ve nextObject]) != nil) {
+                if ([v->path isEqualToString:root]) volume = v;
+            }
+            if (volume == nil) continue;   // マウントされていない
+            if (volume->isNetwork) {
+                BOOL isRoot = [p isEqualToString:root];
+                NSImage *icon = [ws iconForFileType:NSFileTypeForHFSTypeCode(isRoot ? 'srvr' : 'fldr')];
+                NSString *title = isRoot ? volume->name : [p lastPathComponent];
+                [list addObject:[AFSidebarItem itemWithTitle:title path:p icon:icon]];
+                continue;
+            }
+        }
         if (![fm fileExistsAtPath:p]) continue;
         // displayNameAtPath で「デスクトップ」「書類」などの日本語名になる
         [list addObject:[AFSidebarItem itemWithTitle:[fm displayNameAtPath:p] path:p icon:[ws iconForFile:p]]];
@@ -217,7 +352,8 @@ static NSColor *AFSidebarBackgroundColor(void)
     self = [super init];
     if (self) {
         items = [[NSMutableArray alloc] init];
-        placeItems = [[self makePlaceItems] retain];
+        placeItems = [[NSArray alloc] init];
+        lastVolumes = [[NSArray alloc] init];
 
         scrollView = [[NSScrollView alloc] initWithFrame:frame];
         [scrollView setHasVerticalScroller:YES];
@@ -247,13 +383,18 @@ static NSColor *AFSidebarBackgroundColor(void)
         [tableView setDataSource:(id)self];
         [tableView setDelegate:(id)self];
         // ファイルをボリュームや場所の上に落とせるようにする
-        [tableView registerForDraggedTypes:[NSArray arrayWithObject:NSFilenamesPboardType]];
+        // 「場所」の行はドラッグで並べ替えられる
+        [tableView registerForDraggedTypes:[NSArray arrayWithObjects:NSFilenamesPboardType,
+                                             AFSidebarRowPboardType, nil]];
+        [tableView setVerticalMotionCanBeginDrag:YES];
         [scrollView setDocumentView:tableView];
         [scrollView setDrawsBackground:YES];
         [scrollView setBackgroundColor:AFSidebarBackgroundColor()];
 
         [self rebuildItemsWithVolumes:[NSArray array]];
         [self reloadVolumes];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(placesChanged:)
+                                                     name:AFSidebarPlacesChangedNotification object:nil];
 
         // マウント・取り出しでボリューム一覧を更新する
         NSNotificationCenter *nc = [[NSWorkspace sharedWorkspace] notificationCenter];
@@ -266,6 +407,9 @@ static NSColor *AFSidebarBackgroundColor(void)
 - (void)dealloc
 {
     [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [lastVolumes release];
+    [draggedPlacePath release];
     [tableView setDataSource:nil];
     [tableView setDelegate:nil];
     [tableView release];
@@ -288,6 +432,11 @@ static NSColor *AFSidebarBackgroundColor(void)
 // ---------------------------------------------------------------------------
 // ボリュームの一覧（/Volumes の中身）を別スレッドで調べる。
 // 応答しない NAS があると statfs が長く止まることがあるので、メインスレッドでは呼ばない。
+
+- (void)placesChanged:(NSNotification *)note
+{
+    [self rebuildItemsWithVolumes:lastVolumes];
+}
 
 - (void)volumesChanged:(NSNotification *)note
 {
@@ -383,6 +532,10 @@ static NSColor *AFSidebarBackgroundColor(void)
     if (gVolumeNames == nil) {
         gVolumeNames = [[NSMutableDictionary alloc] init];
     }
+    if (volumes != lastVolumes) {
+        [lastVolumes release];
+        lastVolumes = [volumes retain];
+    }
     [gVolumeNames removeAllObjects];
     if (gEjectableVolumes == nil) {
         gEjectableVolumes = [[NSMutableSet alloc] init];
@@ -423,6 +576,9 @@ static NSColor *AFSidebarBackgroundColor(void)
         [items addObjectsFromArray:shared];
     }
     [items addObject:[AFSidebarItem headerWithTitle:AFLocalized(@"PLACES")]];
+    [placeItems release];
+    placeItems = [[self makePlaceItemsWithVolumes:volumes] retain];
+    firstPlaceRow = (NSInteger)[items count];
     [items addObjectsFromArray:placeItems];
 
     suppressSelectionCallback = YES;
@@ -515,12 +671,81 @@ static NSColor *AFSidebarBackgroundColor(void)
 // ---------------------------------------------------------------------------
 // ドロップ先（ボリュームや「場所」の行の上に落とす）
 
+- (BOOL)isPlaceRow:(NSInteger)row
+{
+    return row >= firstPlaceRow && row < (NSInteger)[items count];
+}
+
+// 「場所」の行をドラッグし始める（並べ替え・取り除き用。ファイルとしては渡さない）
+- (BOOL)tableView:(NSTableView *)aTableView writeRowsWithIndexes:(NSIndexSet *)rowIndexes
+     toPasteboard:(NSPasteboard *)pboard
+{
+    if ([rowIndexes count] != 1) return NO;
+    NSInteger row = (NSInteger)[rowIndexes firstIndex];
+    if (![self isPlaceRow:row]) return NO;
+    NSString *path = ((AFSidebarItem *)[items objectAtIndex:row])->path;
+    [pboard declareTypes:[NSArray arrayWithObject:AFSidebarRowPboardType] owner:nil];
+    [pboard setString:path forType:AFSidebarRowPboardType];
+    [draggedPlacePath release];
+    draggedPlacePath = [path copy];
+    return YES;
+}
+
+- (BOOL)isDraggingPlace
+{
+    return draggedPlacePath != nil;
+}
+
+- (void)placeDragEndedAt:(NSPoint)screenPoint operation:(NSDragOperation)operation inside:(BOOL)inside
+{
+    if (draggedPlacePath == nil) return;
+    if (operation == NSDragOperationNone && !inside) {
+        // 煙のアニメーションを出して取り除く
+        NSShowAnimationEffect(NSAnimationEffectDisappearingItemDefault, screenPoint, NSZeroSize, nil, NULL, NULL);
+        AFRemoveSidebarPlace(draggedPlacePath);
+    }
+    [draggedPlacePath release];
+    draggedPlacePath = nil;
+}
+
+- (NSMenu *)menuForRow:(NSInteger)row
+{
+    if (![self isPlaceRow:row]) return nil;
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    NSMenuItem *item = [menu addItemWithTitle:AFLocalized(@"Remove from Sidebar")
+                                       action:@selector(removePlaceFromMenu:) keyEquivalent:@""];
+    [item setTarget:self];
+    [item setRepresentedObject:((AFSidebarItem *)[items objectAtIndex:row])->path];
+    return menu;
+}
+
+- (void)removePlaceFromMenu:(id)sender
+{
+    AFRemoveSidebarPlace([sender representedObject]);
+}
+
+// 行の「あいだ」に落とす: 「場所」への追加・並べ替え。行の「上」に落とす: その中へコピー／移動。
 - (NSDragOperation)tableView:(NSTableView *)aTableView validateDrop:(id <NSDraggingInfo>)info
                  proposedRow:(NSInteger)row proposedDropOperation:(NSTableViewDropOperation)operation
 {
-    if (row < 0 || row >= (NSInteger)[items count] || operation != NSTableViewDropOn) {
-        return NSDragOperationNone;   // 行と行のあいだ（並べ替え）は受け付けない
+    BOOL reorder = [[[info draggingPasteboard] types] containsObject:AFSidebarRowPboardType];
+    if (reorder && operation == NSTableViewDropOn && [self isPlaceRow:row]) {
+        [aTableView setDropRow:row dropOperation:NSTableViewDropAbove];
+        operation = NSTableViewDropAbove;
     }
+    if (reorder || operation == NSTableViewDropAbove) {
+        if (row < firstPlaceRow || row > (NSInteger)[items count]) return NSDragOperationNone;
+        if (reorder) return NSDragOperationMove;
+        NSArray *paths = AFPathsFromDraggingInfo(info);
+        if ([paths count] == 0) return NSDragOperationNone;
+        NSEnumerator *e = [paths objectEnumerator];
+        NSString *p;
+        while ((p = [e nextObject]) != nil) {
+            if (!AFIsPlainFolder(p)) return NSDragOperationNone;
+        }
+        return NSDragOperationGeneric;
+    }
+    if (row < 0 || row >= (NSInteger)[items count]) return NSDragOperationNone;
     AFSidebarItem *item = [items objectAtIndex:row];
     if (item->isHeader || item->path == nil) return NSDragOperationNone;
     return [delegate dragOperationForDrop:info toFolder:item->path];
@@ -529,6 +754,23 @@ static NSColor *AFSidebarBackgroundColor(void)
 - (BOOL)tableView:(NSTableView *)aTableView acceptDrop:(id <NSDraggingInfo>)info
               row:(NSInteger)row dropOperation:(NSTableViewDropOperation)operation
 {
+    NSPasteboard *pboard = [info draggingPasteboard];
+    if (operation == NSTableViewDropAbove) {
+        NSString *before = [self isPlaceRow:row] ? ((AFSidebarItem *)[items objectAtIndex:row])->path : nil;
+        if ([[pboard types] containsObject:AFSidebarRowPboardType]) {
+            NSString *path = [pboard stringForType:AFSidebarRowPboardType];
+            if (path == nil) return NO;
+            AFInsertSidebarPlaces([NSArray arrayWithObject:path], before);
+        } else {
+            NSArray *paths = AFPathsFromDraggingInfo(info);
+            NSMutableArray *standardized = [NSMutableArray array];
+            NSEnumerator *e = [paths objectEnumerator];
+            NSString *p;
+            while ((p = [e nextObject]) != nil) [standardized addObject:[p stringByStandardizingPath]];
+            AFInsertSidebarPlaces(standardized, before);
+        }
+        return YES;
+    }
     if (row < 0 || row >= (NSInteger)[items count]) return NO;
     AFSidebarItem *item = [items objectAtIndex:row];
     if (item->isHeader || item->path == nil) return NO;

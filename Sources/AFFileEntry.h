@@ -20,6 +20,7 @@
     BOOL isPackage;
     BOOL packageChecked;
     int label;              // Finder のラベル（0 = なし、1〜7）
+    BOOL typeIconIsExact;   // 種類ごとの汎用アイコンが本物と同じ（読み込み不要）
 
     // 表示時に遅れて埋める値
     NSImage *baseIcon;      // 取得したままのアイコン（いろいろな大きさの画像を含む）
@@ -44,6 +45,7 @@
 - (NSDate *)modificationDate;
 - (int)labelIndex;
 - (void)setLabelIndex:(int)aLabel;
+- (void)setTypeIconIsExact:(BOOL)flag;   // 読み込みスレッドから（表示される前に）
 
 // 中に入れるフォルダか（.app などのパッケージは NO）。メインスレッド専用
 - (BOOL)isFolder;
@@ -106,6 +108,10 @@ void AFSetRequiredIconPoints(int points);
 //   0 なし, 1 グレイ, 2 グリーン, 3 パープル, 4 ブルー, 5 イエロー, 6 レッド, 7 オレンジ
 // 読み書きは getattrlist / setattrlist（POSIX なのでスレッドから呼べる）
 int AFReadLabelAtPath(const char *path);
+
+// 読み込みスレッドで、FinderInfo からラベルを読み、汎用アイコンのままでよいかを決める。
+// （カスタムアイコン・エイリアス・クリエータ付きの書類・特別なフォルダなどは本物を読む）
+void AFReadFinderInfoForEntry(AFFileEntry *entry, BOOL isSymlink);
 BOOL AFWriteLabelAtPath(NSString *path, int label);
 NSColor *AFLabelColor(int label);           // 塗りの色（nil ならラベルなし）
 NSString *AFLabelName(int label);           // メニューに出す名前

@@ -152,3 +152,7 @@
 "Eject" = "取り出す";
 "The disk \"%@\" couldn't be ejected." = "ディスク“%@”を取り出せませんでした。";
 "One or more items on the disk may be in use." = "ディスク上の項目が使用中の可能性があります。";
+
+/* サイドバーの「場所」 */
+"Add to Sidebar" = "サイドバーに追加";
+"Remove from Sidebar" = "サイドバーから取り除く";
