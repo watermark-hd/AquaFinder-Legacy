@@ -9,7 +9,22 @@ The same source builds on old and new Macs:
 | Mac OS X 10.4 Tiger / 10.5 Leopard / 10.6 Snow Leopard | Apple gcc 4.0 + 10.4u SDK | ppc, i386 |
 | Current macOS | clang | arm64, x86_64 |
 
-**Status: early work in progress.** Right now it has a window with a sidebar and a list view, folder navigation, Back/Forward, and the Go menu shortcuts. More is coming. The goal is to match the Swift version and then replace it.
+**Status: ready to test.** It is tested on a real iBook G4 (Mac OS X 10.4.11 Tiger) and on an Apple Silicon Mac. It is not tested on 10.5 Leopard or 10.6 Snow Leopard yet.
+
+## Features
+
+- Icon, List and Column views (⌘1–⌘3), with sorting and Arrange By
+- Sidebar with Devices, Shared and Places, eject buttons, and drag to add or remove places
+- Copy, move, duplicate, rename, new folder, move to Trash, with undo
+- Drag and drop, spring-loaded folders, copy progress window
+- Get Info, Summary Info (⌃⌘I) and Inspector (⌥⌘I)
+- Labels, context menus, View Options (⌘J) with text and icon sizes
+- Quick Look with the Space key (built-in viewer on Tiger)
+- Title bar path menu (⌘-click the window title)
+- **Search (⌘F)**, filtered by Kind and Last Modified date
+  - Local disks: Spotlight
+  - NAS and disks without a Spotlight index: a fast multi-threaded crawler. On a NAS it is much faster than the Finder's search.
+- Fast on network volumes (NAS): disk access never blocks the window
 
 ## Build
 
