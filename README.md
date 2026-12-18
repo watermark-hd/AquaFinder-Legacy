@@ -11,6 +11,14 @@ The same source builds on old and new Macs:
 
 **Status: ready to test.** It is tested on a real iBook G4 (Mac OS X 10.4.11 Tiger) and on an Apple Silicon Mac. It is not tested on 10.5 Leopard or 10.6 Snow Leopard yet.
 
+## Download
+
+**[AquaFinder-MacOSX10.4-10.7.zip](https://github.com/watermark-hd/AquaFinder-Legacy/releases/latest)**: ready-to-use app for old Macs, Mac OS X 10.4 Tiger to 10.7 Lion (PowerPC and Intel). Tested on 10.4.11 Tiger only, so reports from 10.5, 10.6 and 10.7 are welcome.
+
+Unzip it, drag `AquaFinder.app` into your Applications folder and open it. Tiger's stock Safari can't open GitHub, so download it on a newer Mac and copy it over.
+
+For macOS 10.15 Catalina or later, use the regular [AquaFinder](https://oldmac.policy-log.jp/en/apps/aquafinder/) (dmg).
+
 ## Features
 
 - Icon, List and Column views (⌘1–⌘3), with sorting and Arrange By
