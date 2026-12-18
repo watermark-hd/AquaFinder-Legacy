@@ -16,6 +16,8 @@
 #import "AFFolderWatcher.h"
 #import "AFInlineNameEditor.h"
 #import "AFViewOptions.h"
+#import "AFSummaryPanel.h"
+#import "AFMenus.h"
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
 static NSString * const kViewModeItemID = @"AFViewModeItem";
@@ -103,6 +105,19 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 
 @implementation AFListTableView
 
+// 右クリック: その行を選んでから（選んでいなければ）メニューを出す。行のないところなら選択解除
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    [[self window] makeFirstResponder:self];
+    NSInteger row = [self rowAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+    if (row < 0) {
+        [self deselectAll:nil];
+    } else if (![self isRowSelected:row]) {
+        [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+    }
+    return [(id)[self delegate] contextMenuForView:self];
+}
+
 // ラベルの色: 選んでいない行の後ろを、ラベルの色の角丸で塗る（Snow Leopard と同じ）
 - (void)drawRow:(NSInteger)row clipRect:(NSRect)clipRect
 {
@@ -160,6 +175,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (void)updateTitleForPath:(NSString *)path;
 - (void)applyViewOptions;
 - (void)springOpen;
+- (void)updateInspector;
 - (void)springRestore;
 - (void)quickLookSelectionChanged;
 - (void)showBuiltInPreview;
@@ -245,6 +261,8 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(folderContentsChanged:)
                                                      name:AFFolderContentsChangedNotification object:nil];
         // 表示中のボリュームが取り出されたら、ホームへ移る
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(labelsChanged:)
+                                                     name:AFLabelsChangedNotification object:nil];
         [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self selector:@selector(volumeDidUnmount:)
                                                                    name:NSWorkspaceDidUnmountNotification object:nil];
         viewMode = AFViewModeList;
@@ -816,6 +834,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 // NAS は監視できない（他のMacでの変更は届かない）ので、ウインドウが前に来たら読み直す。
 - (void)windowDidBecomeMain:(NSNotification *)note
 {
+    [self updateInspector];
     if (currentIsNetwork && currentPath != nil && !loading && viewMode != AFViewModeColumn) {
         [self reloadCurrentFolder];
     }
@@ -1347,6 +1366,100 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     }
 }
 
+// ---------------------------------------------------------------------------
+// 右クリック（コンテキスト）メニュー（Snow Leopard の Finder と同じ並び）。
+// 項目の target は nil にして、レスポンダチェーンでこのウインドウに届ける（有効・無効も同じ判断）
+
+- (NSMenu *)contextMenuForView:(id)view
+{
+    NSArray *selected = [self selectedEntries];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    if ([selected count] > 0) {
+        NSString *what = ([selected count] == 1)
+            ? [NSString stringWithFormat:AFLocalized(@"\"%@\""), [[selected objectAtIndex:0] name]]
+            : [NSString stringWithFormat:AFLocalized(@"%lu Items"), (unsigned long)[selected count]];
+        [menu addItemWithTitle:AFLocalized(@"Open") action:@selector(openSelection:) keyEquivalent:@""];
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menu addItemWithTitle:AFLocalized(@"Move to Trash") action:@selector(moveSelectionToTrash:) keyEquivalent:@""];
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menu addItemWithTitle:AFLocalized(@"Get Info") action:@selector(getInfo:) keyEquivalent:@""];
+        [menu addItemWithTitle:AFLocalized(@"Rename...") action:@selector(renameSelection:) keyEquivalent:@""];
+        [menu addItemWithTitle:AFLocalized(@"Duplicate") action:@selector(duplicateSelection:) keyEquivalent:@""];
+        [menu addItemWithTitle:[NSString stringWithFormat:AFLocalized(@"Quick Look %@"), what]
+                        action:@selector(toggleQuickLook:) keyEquivalent:@""];
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menu addItemWithTitle:[NSString stringWithFormat:AFLocalized(@"Copy %@"), what]
+                        action:@selector(copy:) keyEquivalent:@""];
+        [menu addItem:[NSMenuItem separatorItem]];
+        if ([NSMenuItem instancesRespondToSelector:@selector(setView:)]) {
+            // 10.5 以降: Snow Leopard と同じく、色の丸をメニューの中に直接並べる
+            int current = [[selected objectAtIndex:0] labelIndex];
+            NSEnumerator *le = [selected objectEnumerator];
+            AFFileEntry *one;
+            while ((one = [le nextObject]) != nil) {
+                if ([one labelIndex] != current) { current = -1; break; }
+            }
+            [menu addItem:AFMakeLabelPickerMenuItem(self, @selector(applyLabelNumber:), current)];
+        } else {
+            NSMenuItem *labelItem = [menu addItemWithTitle:AFLocalized(@"Label:") action:NULL keyEquivalent:@""];
+            [labelItem setSubmenu:AFMakeLabelMenu()];
+        }
+    } else {
+        [menu addItemWithTitle:AFLocalized(@"New Folder") action:@selector(newFolder:) keyEquivalent:@""];
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menu addItemWithTitle:AFLocalized(@"Get Info") action:@selector(getInfo:) keyEquivalent:@""];
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menu addItemWithTitle:AFLocalized(@"Paste Item") action:@selector(paste:) keyEquivalent:@""];
+        [menu addItem:[NSMenuItem separatorItem]];
+        if (viewMode != AFViewModeColumn) {
+            NSMenuItem *arrangeItem = [menu addItemWithTitle:AFLocalized(@"Arrange By") action:NULL keyEquivalent:@""];
+            [arrangeItem setSubmenu:AFMakeArrangeMenu(NO)];
+        }
+        [menu addItemWithTitle:AFLocalized(@"Show View Options") action:@selector(toggleViewOptions:) keyEquivalent:@""];
+    }
+    return menu;
+}
+
+// 概要を見る（⌃⌘I）: 選んだ項目をまとめた情報。何も選んでいなければ今のフォルダ
+- (NSArray *)entriesForInfo
+{
+    NSArray *selected = [self selectedEntries];
+    if ([selected count] > 0) return selected;
+    NSString *folder = [self targetFolder];
+    if (folder == nil) return [NSArray array];
+    NSString *name = [folder isEqualToString:@"/"] ? [[NSFileManager defaultManager] displayNameAtPath:@"/"]
+                                                    : [folder lastPathComponent];
+    if (AFVolumeDisplayName(folder) != nil) name = AFVolumeDisplayName(folder);
+    AFFileEntry *entry = [[[AFFileEntry alloc] initWithPath:folder name:name isDirectory:YES size:0
+                                           modificationDate:nil onNetworkVolume:currentIsNetwork] autorelease];
+    return [NSArray arrayWithObject:entry];
+}
+
+- (IBAction)getSummaryInfo:(id)sender
+{
+    [AFSummaryPanelController showSummaryForEntries:[self entriesForInfo]];
+}
+
+// インスペクタ（⌥⌘I）: 手前のウインドウの選択に合わせて中身が変わる
+- (IBAction)toggleInspector:(id)sender
+{
+    [AFSummaryPanelController toggleInspector];
+    [self updateInspector];
+}
+
+- (void)updateInspector
+{
+    if (![AFSummaryPanelController isInspectorVisible] || ![[self window] isMainWindow]) return;
+    [AFSummaryPanelController inspectorShowEntries:[self entriesForInfo]];
+}
+
+- (void)labelsChanged:(NSNotification *)note
+{
+    [listView setNeedsDisplay:YES];
+    [iconView setNeedsDisplay:YES];
+    [[columnView view] setNeedsDisplay:YES];
+}
+
 - (IBAction)getInfo:(id)sender
 {
     NSArray *selected = [self selectedEntries];
@@ -1413,6 +1526,11 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     if (action == @selector(goBack:)) return historyIndex > 0;
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
+    if (action == @selector(toggleInspector:)) {
+        [item setTitle:([AFSummaryPanelController isInspectorVisible] ? AFLocalized(@"Hide Inspector")
+                                                                       : AFLocalized(@"Show Inspector"))];
+        return YES;
+    }
     if (action == @selector(toggleViewOptions:)) {
         [item setTitle:([[AFViewOptionsPanel sharedPanel] isVisible] ? AFLocalized(@"Hide View Options")
                                                                       : AFLocalized(@"Show View Options"))];
@@ -1694,6 +1812,14 @@ static NSTimer *AFScheduleTimer(NSTimeInterval interval, id target, SEL selector
     return [(AFFileEntry *)[entries objectAtIndex:row] labelIndex];
 }
 
+// 右クリックのメニューの色の丸から
+- (void)applyLabelNumber:(NSNumber *)number
+{
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:@"" action:NULL keyEquivalent:@""] autorelease];
+    [item setTag:[number intValue]];
+    [self applyLabel:item];
+}
+
 - (IBAction)applyLabel:(id)sender
 {
     int label = (int)[sender tag];
@@ -1792,6 +1918,7 @@ static NSTimer *AFScheduleTimer(NSTimeInterval interval, id target, SEL selector
 // 選択が変わったら、開いている Quick Look の中身も追いかける
 - (void)quickLookSelectionChanged
 {
+    [self updateInspector];
     AFPreviewController *preview = [AFPreviewController sharedController];
     if ([preview isVisible] && [preview owner] == self) {
         if ([[self selectedEntries] count] > 0) [self showBuiltInPreview];

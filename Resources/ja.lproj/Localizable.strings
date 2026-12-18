@@ -173,3 +173,18 @@
 "Small" = "小";
 "Medium" = "中";
 "Large" = "大";
+
+/* 概要とインスペクタ */
+"Get Summary Info" = "概要を見る";
+"Show Inspector" = "インスペクタを表示";
+"Hide Inspector" = "インスペクタを隠す";
+"%lu items" = "%lu 項目";
+"Multiple kinds" = "複数の種類";
+"Multiple locations" = "複数の場所";
+
+/* 右クリックのメニュー */
+"\"%@\"" = "“%@”";
+"%lu Items" = "%lu 項目";
+"Quick Look %@" = "%@をクイックルック";
+"Copy %@" = "%@をコピー";
+"Paste Item" = "項目をペースト";

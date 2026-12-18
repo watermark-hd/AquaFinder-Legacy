@@ -338,8 +338,37 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
 // ---------------------------------------------------------------------------
 // マウス
 
+// 右クリック: その項目を選んでから（選んでいなければ）メニューを出す。何もないところなら選択解除
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    [[self window] makeFirstResponder:self];
+    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSUInteger index = [self indexAtPoint:point];
+    if (index == NSNotFound) {
+        if ([selection count] > 0) {
+            [selection removeAllIndexes];
+            anchorIndex = NSNotFound;
+            [self setNeedsDisplay:YES];
+            [self selectionChanged];
+        }
+    } else if (![selection containsIndex:index]) {
+        [selection removeAllIndexes];
+        [selection addIndex:index];
+        anchorIndex = index;
+        [self setNeedsDisplay:YES];
+        [self selectionChanged];
+    }
+    return [delegate contextMenuForView:self];
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
+    // control-クリックは右クリックと同じ（1ボタンのマウスやトラックパッド）
+    if ([event modifierFlags] & NSControlKeyMask) {
+        NSMenu *menu = [self menuForEvent:event];
+        if (menu != nil) [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+        return;
+    }
     [[self window] makeFirstResponder:self];
     NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
     NSUInteger index = [self indexAtPoint:point];

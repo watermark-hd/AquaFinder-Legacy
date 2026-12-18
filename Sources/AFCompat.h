@@ -38,6 +38,19 @@ typedef float CGFloat;
 @end
 #endif
 
+// 10.5 以降（メニューの項目にビューを入れる）
+#if !defined(MAC_OS_X_VERSION_10_5) || MAC_OS_X_VERSION_MAX_ALLOWED < 1050
+@interface NSMenuItem (AFLeopardMenuView)
+- (void)setView:(NSView *)view;
+@end
+@interface NSView (AFLeopardMenuView)
+- (NSMenuItem *)enclosingMenuItem;
+@end
+@interface NSMenu (AFLeopardMenuView)
+- (void)cancelTracking;
+@end
+#endif
+
 // 10.6 以降（項目の位置を決めてメニューを出す）
 #if !defined(MAC_OS_X_VERSION_10_6) || MAC_OS_X_VERSION_MAX_ALLOWED < 1060
 @interface NSMenu (AFSnowLeopardPopUp)

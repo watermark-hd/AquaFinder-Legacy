@@ -1,6 +1,7 @@
 // AFAppDelegate.m
 
 #import "AFAppDelegate.h"
+#import "AFMenus.h"
 #import "AFFileEntry.h"
 #import "AFBrowserWindowController.h"
 
@@ -141,6 +142,13 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     AFAddItem(fileMenu, AFLocalized(@"Close Window"), @selector(performClose:), @"w", cmd);
     [fileMenu addItem:[NSMenuItem separatorItem]];
     AFAddItem(fileMenu, AFLocalized(@"Get Info"), @selector(getInfo:), @"i", cmd);
+    // control・option を押している間だけ入れ替わる項目（Snow Leopard と同じ）
+    NSMenuItem *summaryItem = AFAddItem(fileMenu, AFLocalized(@"Get Summary Info"), @selector(getSummaryInfo:),
+                                        @"i", cmd | NSControlKeyMask);
+    [summaryItem setAlternate:YES];
+    NSMenuItem *inspectorItem = AFAddItem(fileMenu, AFLocalized(@"Show Inspector"), @selector(toggleInspector:),
+                                          @"i", cmd | NSAlternateKeyMask);
+    [inspectorItem setAlternate:YES];
     AFAddItem(fileMenu, AFLocalized(@"Quick Look"), @selector(toggleQuickLook:), @"y", cmd);
     [fileMenu addItem:[NSMenuItem separatorItem]];
     AFAddItem(fileMenu, AFLocalized(@"Duplicate"), @selector(duplicateSelection:), @"d", cmd);
@@ -149,28 +157,7 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     [fileMenu addItem:[NSMenuItem separatorItem]];
     // ラベル（Finder の色の並び: なし・レッド・オレンジ・イエロー・グリーン・ブルー・パープル・グレイ）
     NSMenuItem *labelItem = [fileMenu addItemWithTitle:AFLocalized(@"Label:") action:NULL keyEquivalent:@""];
-    NSMenu *labelMenu = [[[NSMenu alloc] initWithTitle:AFLocalized(@"Label:")] autorelease];
-    int order[8] = { 0, 6, 7, 5, 2, 4, 3, 1 };
-    int i;
-    for (i = 0; i < 8; i++) {
-        NSMenuItem *item = AFAddItem(labelMenu, AFLabelName(order[i]), @selector(applyLabel:), @"", 0);
-        [item setTag:order[i]];
-        // 色の丸（「なし」は灰色の枠だけ）
-        NSImage *swatch = [[[NSImage alloc] initWithSize:NSMakeSize(12, 12)] autorelease];
-        [swatch lockFocus];
-        NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1, 1, 10, 10)];
-        NSColor *color = AFLabelColor(order[i]);
-        if (color != nil) {
-            [color set];
-            [circle fill];
-        }
-        [[NSColor colorWithCalibratedWhite:0.45 alpha:1.0] set];
-        [circle setLineWidth:1.0];
-        [circle stroke];
-        [swatch unlockFocus];
-        [item setImage:swatch];
-    }
-    [labelItem setSubmenu:labelMenu];
+    [labelItem setSubmenu:AFMakeLabelMenu()];
     [fileMenu addItem:[NSMenuItem separatorItem]];
     unichar backspace = NSBackspaceCharacter;
     AFAddItem(fileMenu, AFLocalized(@"Move to Trash"), @selector(moveSelectionToTrash:),
@@ -195,15 +182,7 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     [viewMenu addItem:[NSMenuItem separatorItem]];
     // 整頓順序（アイコン表示の並び。リスト表示の列の見出しでの並べ替えと同じもの）
     NSMenuItem *arrangeItem = [viewMenu addItemWithTitle:AFLocalized(@"Arrange By") action:NULL keyEquivalent:@""];
-    NSMenu *arrangeMenu = [[[NSMenu alloc] initWithTitle:AFLocalized(@"Arrange By")] autorelease];
-    NSUInteger ctrlCmd = NSControlKeyMask | NSCommandKeyMask;
-    [AFAddItem(arrangeMenu, AFLocalized(@"Name"), @selector(arrangeBy:), @"1", ctrlCmd) setRepresentedObject:@"name"];
-    [AFAddItem(arrangeMenu, AFLocalized(@"Date Modified"), @selector(arrangeBy:), @"2", ctrlCmd) setRepresentedObject:@"date"];
-    [AFAddItem(arrangeMenu, AFLocalized(@"Date Created"), @selector(arrangeBy:), @"3", ctrlCmd) setRepresentedObject:@"created"];
-    [AFAddItem(arrangeMenu, AFLocalized(@"Size"), @selector(arrangeBy:), @"4", ctrlCmd) setRepresentedObject:@"size"];
-    [AFAddItem(arrangeMenu, AFLocalized(@"Kind"), @selector(arrangeBy:), @"5", ctrlCmd) setRepresentedObject:@"kind"];
-    [AFAddItem(arrangeMenu, AFLocalized(@"Label"), @selector(arrangeBy:), @"6", ctrlCmd) setRepresentedObject:@"label"];
-    [arrangeItem setSubmenu:arrangeMenu];
+    [arrangeItem setSubmenu:AFMakeArrangeMenu(YES)];
     [viewMenu addItem:[NSMenuItem separatorItem]];
     AFAddItem(viewMenu, AFLocalized(@"Show View Options"), @selector(toggleViewOptions:), @"j", cmd);
 

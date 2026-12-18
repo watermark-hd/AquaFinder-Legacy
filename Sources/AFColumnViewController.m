@@ -80,8 +80,35 @@
 // NSMatrix の mouseDown: はマウスを離すまで自分で追いかけてしまうので、先に
 // 「ドラッグが始まるか、ただのクリックか」を見分けてから、クリックなら元の処理に渡す。
 
+// 右クリック: その行を選んで（フォルダなら右に中身の列が開く）からメニューを出す
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    [[self window] makeFirstResponder:self];
+    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSInteger row = -1, column = -1;
+    if ([self getRow:&row column:&column forPoint:point] && row >= 0) {
+        NSCell *cell = [self cellAtRow:row column:0];
+        if (![[self selectedCells] containsObject:cell]) {
+            NSView *view = [self superview];
+            while (view != nil && ![view isKindOfClass:[NSBrowser class]]) view = [view superview];
+            NSBrowser *browser = (NSBrowser *)view;
+            NSInteger browserColumn = [browser columnOfMatrix:self];
+            if (browserColumn >= 0) {
+                [browser selectRow:row inColumn:browserColumn];
+                [[[self controller] delegate] columnViewDidChange:[self controller]];
+            }
+        }
+    }
+    return [[[self controller] delegate] contextMenuForView:self];
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
+    if ([event modifierFlags] & NSControlKeyMask) {
+        NSMenu *menu = [self menuForEvent:event];
+        if (menu != nil) [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+        return;
+    }
     NSEvent *next = [NSApp nextEventMatchingMask:(NSLeftMouseDraggedMask | NSLeftMouseUpMask)
                                        untilDate:[NSDate distantFuture]
                                           inMode:NSEventTrackingRunLoopMode dequeue:YES];
