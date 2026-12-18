@@ -148,7 +148,7 @@ static NSImage *AFLoadScaledImage(NSString *path, int maxPixels)
     image = nil;
     [icon release];
     icon = [anIcon copy];
-    [icon setSize:NSMakeSize(128, 128)];
+    AFSetImageSize(icon, NSMakeSize(128, 128));
     [caption release];
     caption = [aCaption copy];
     [detail release];

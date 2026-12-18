@@ -25,6 +25,8 @@
     BOOL invalidated;
     NSMutableArray *iconRequests;           // アイコンを裏で作っている依頼
     NSMutableSet *watchedPaths;             // 変化を監視している列のフォルダ（kqueue）
+    CGFloat textSize;                       // 文字の大きさ（表示オプション）
+    BOOL showsIcons;                        // アイコンを出すか（表示オプション）
 }
 
 - (id)initWithFrame:(NSRect)frame;
@@ -57,6 +59,10 @@
 
 // 読み込み済みの中身を捨てて、今の選択を保ったまま読み直す
 - (void)reload;
+
+// 表示オプション（文字の大きさ・アイコンの有無）を変える
+- (void)setTextSize:(CGFloat)size showsIcons:(BOOL)flag;
+- (CGFloat)textSize;
 
 // ウインドウを閉じるときに呼ぶ（以後の読み込み結果を無視する）
 - (void)invalidate;

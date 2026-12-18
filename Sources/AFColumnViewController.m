@@ -1,6 +1,7 @@
 // AFColumnViewController.m
 
 #import "AFColumnViewController.h"
+#import "AFViewOptions.h"
 #import "AFDirectoryLoader.h"
 #import "AFFileEntry.h"
 #import "AFDragDrop.h"
@@ -32,6 +33,8 @@
 - (void)viewDidMoveToWindow
 {
     [super viewDidMoveToWindow];
+    [self setFocusRingType:NSFocusRingTypeNone];
+    [self setDrawsBackground:NO];   // 背景は drawRect: で塗る（ラベルの色を下に描くため）
     if ([self window] != nil && !registeredForDrop) {
         registeredForDrop = YES;
         [self registerForDraggedTypes:[NSArray arrayWithObject:NSFilenamesPboardType]];
@@ -129,7 +132,7 @@
 
     // ドラッグの絵: つかんだ項目のアイコン（32px、半透明）
     NSImage *icon = [[[[cell representedObject] largeIcon] copy] autorelease];
-    [icon setSize:NSMakeSize(32, 32)];
+    AFSetImageSize(icon, NSMakeSize(32, 32));
     NSImage *dragImage = [[[NSImage alloc] initWithSize:NSMakeSize(32, 32)] autorelease];
     [dragImage lockFocus];
     [icon setFlipped:NO];
@@ -219,8 +222,39 @@
     [self setDropRow:-1];
 }
 
+// ラベルの形（左右が丸い）。NSBezierPath の角丸は 10.5 からなので自前で
+static NSBezierPath *AFColumnLabelPath(NSRect rect)
+{
+    CGFloat r = rect.size.height / 2;
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path appendBezierPathWithArcWithCenter:NSMakePoint(NSMinX(rect) + r, NSMidY(rect)) radius:r
+                                 startAngle:90 endAngle:270];
+    [path appendBezierPathWithArcWithCenter:NSMakePoint(NSMaxX(rect) - r, NSMidY(rect)) radius:r
+                                 startAngle:270 endAngle:90];
+    [path closePath];
+    return path;
+}
+
 - (void)drawRect:(NSRect)rect
 {
+    // 背景は自分で塗り、その上にラベルの色を描いてからセルを描かせる
+    // （NSMatrix に背景を塗らせると、ラベルの色が消えてしまう）
+    [[NSColor whiteColor] set];
+    NSRectFill(rect);
+    NSInteger rows = [self numberOfRows];
+    NSInteger row;
+    for (row = 0; row < rows; row++) {
+        NSRect cellFrame = [self cellFrameAtRow:row column:0];
+        if (!NSIntersectsRect(cellFrame, rect)) continue;
+        NSCell *cell = [self cellAtRow:row column:0];
+        if ([cell isHighlighted] || [cell state] == NSOnState) continue;   // 選択中の行は青（灰色）のまま
+        id entry = [cell representedObject];
+        if (![entry respondsToSelector:@selector(labelIndex)]) continue;
+        NSColor *color = AFLabelColor([entry labelIndex]);
+        if (color == nil) continue;
+        [color set];
+        [AFColumnLabelPath(NSInsetRect(cellFrame, 2, 1)) fill];
+    }
     [super drawRect:rect];
     // 落とし先のフォルダの行を枠で強調する（Finder と同じ）
     NSInteger dropRow = dropRowPlusOne - 1;
@@ -250,10 +284,13 @@
         freeBytesByPath = [[NSMutableDictionary alloc] init];
         pendingPaths = [[NSMutableSet alloc] init];
         watchedPaths = [[NSMutableSet alloc] init];
+        textSize = 12;
+        showsIcons = YES;
 
         browser = [[NSBrowser alloc] initWithFrame:frame];
         [browser setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
         [browser setTitled:NO];
+        [browser setFocusRingType:NSFocusRingTypeNone];
         [browser setHasHorizontalScroller:YES];
         [browser setSeparatesColumns:YES];
         [browser setAllowsMultipleSelection:YES];
@@ -329,6 +366,33 @@
     if ([listings objectForKey:path] == nil) return;   // 表示していないフォルダ
     [listings removeObjectForKey:path];
     [self startLoadingPath:path];
+}
+
+- (CGFloat)textSize
+{
+    return textSize;
+}
+
+- (void)setTextSize:(CGFloat)size showsIcons:(BOOL)flag
+{
+    if (size == textSize && flag == showsIcons) return;
+    textSize = size;
+    showsIcons = flag;
+    // 行の高さは、NSBrowser が列を作るときに見本のセルの大きさから決める。
+    // アイコンを出すなら16pxの画像も入れておき、高さに含めさせる
+    NSCell *prototype = [browser cellPrototype];
+    [prototype setFont:[NSFont systemFontOfSize:size]];
+    static NSImage *blank = nil;
+    if (blank == nil) blank = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+    [prototype setImage:(flag ? blank : nil)];
+    [browser setCellPrototype:prototype];
+    if (rootPath == nil) return;
+    // 読んだ中身はそのままで、列を作り直す
+    NSString *selectedPath = [browser path];
+    [browser loadColumnZero];
+    if (selectedPath != nil && [selectedPath length] > 1) {
+        [browser setPath:selectedPath];
+    }
 }
 
 - (void)reload
@@ -437,7 +501,7 @@
         NSCell *cell;
         while ((cell = [e nextObject]) != nil) {
             AFFileEntry *entry = [cell representedObject];
-            if (entry != nil && [cell image] != [entry icon]) [cell setImage:[entry icon]];
+            if (showsIcons && entry != nil && [cell image] != [entry icon]) [cell setImage:[entry icon]];
         }
         [matrix setNeedsDisplay:YES];
     }
@@ -466,8 +530,8 @@
     [cell setStringValue:[entry name]];
     [cell setRepresentedObject:entry];
     [cell setLeaf:![entry isFolder]];
-    [cell setImage:[entry icon]];
-    [cell setFont:[NSFont systemFontOfSize:12.0]];
+    [cell setImage:(showsIcons ? [entry icon] : nil)];
+    [cell setFont:[NSFont systemFontOfSize:textSize]];
 }
 
 - (void)browserClicked:(id)sender

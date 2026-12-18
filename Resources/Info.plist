@@ -35,5 +35,7 @@
     <true/>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright (c) 2026 watermark_hd. MIT License.</string>
+	<key>NSRequiresAquaSystemAppearance</key>
+	<true/>
 </dict>
 </plist>

@@ -199,10 +199,13 @@ static NSMenu *AFAddSubmenu(NSMenu *mainMenu, NSString *title)
     NSUInteger ctrlCmd = NSControlKeyMask | NSCommandKeyMask;
     [AFAddItem(arrangeMenu, AFLocalized(@"Name"), @selector(arrangeBy:), @"1", ctrlCmd) setRepresentedObject:@"name"];
     [AFAddItem(arrangeMenu, AFLocalized(@"Date Modified"), @selector(arrangeBy:), @"2", ctrlCmd) setRepresentedObject:@"date"];
+    [AFAddItem(arrangeMenu, AFLocalized(@"Date Created"), @selector(arrangeBy:), @"3", ctrlCmd) setRepresentedObject:@"created"];
     [AFAddItem(arrangeMenu, AFLocalized(@"Size"), @selector(arrangeBy:), @"4", ctrlCmd) setRepresentedObject:@"size"];
     [AFAddItem(arrangeMenu, AFLocalized(@"Kind"), @selector(arrangeBy:), @"5", ctrlCmd) setRepresentedObject:@"kind"];
     [AFAddItem(arrangeMenu, AFLocalized(@"Label"), @selector(arrangeBy:), @"6", ctrlCmd) setRepresentedObject:@"label"];
     [arrangeItem setSubmenu:arrangeMenu];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    AFAddItem(viewMenu, AFLocalized(@"Show View Options"), @selector(toggleViewOptions:), @"j", cmd);
 
     // 移動（Snow Leopard と同じキー）
     NSMenu *goMenu = AFAddSubmenu(mainMenu, AFLocalized(@"Go"));

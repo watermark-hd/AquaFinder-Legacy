@@ -3,6 +3,7 @@
 #import "AFSidebarController.h"
 #import "AFIconTextCell.h"
 #import "AFDragDrop.h"
+#import "AFViewOptions.h"
 #import <CoreServices/CoreServices.h>
 #include <dirent.h>
 #include <sys/param.h>
@@ -41,7 +42,7 @@
     item->title = [aTitle copy];
     item->path = [aPath copy];
     item->icon = [anIcon copy];
-    [item->icon setSize:NSMakeSize(16, 16)];
+    AFSetImageSize(item->icon, NSMakeSize(16, 16));
     return item;
 }
 
@@ -301,6 +302,7 @@ static BOOL AFIsPlainFolder(NSString *path)
 
 @interface AFSidebarController (Private)
 - (void)rebuildItemsWithVolumes:(NSArray *)volumes;
+- (void)applyTextSize;
 @end
 
 @implementation AFSidebarController
@@ -395,6 +397,9 @@ static NSColor *AFSidebarBackgroundColor(void)
         [self reloadVolumes];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(placesChanged:)
                                                      name:AFSidebarPlacesChangedNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(viewOptionsChanged:)
+                                                     name:AFViewOptionsChangedNotification object:nil];
+        [self applyTextSize];
 
         // マウント・取り出しでボリューム一覧を更新する
         NSNotificationCenter *nc = [[NSWorkspace sharedWorkspace] notificationCenter];
@@ -432,6 +437,27 @@ static NSColor *AFSidebarBackgroundColor(void)
 // ---------------------------------------------------------------------------
 // ボリュームの一覧（/Volumes の中身）を別スレッドで調べる。
 // 応答しない NAS があると statfs が長く止まることがあるので、メインスレッドでは呼ばない。
+
+// 文字の大きさ（表示オプション）: 小 12・中 14・大 18。アイコンと行の高さも合わせる
+- (CGFloat)iconSizeForText
+{
+    CGFloat size = AFSidebarTextSize();
+    return size >= 18 ? 24 : (size >= 14 ? 18 : 16);
+}
+
+- (void)applyTextSize
+{
+    NSFont *font = [NSFont systemFontOfSize:AFSidebarTextSize()];
+    CGFloat textHeight = AFLineHeightForFont(font) + 2;
+    CGFloat iconHeight = [self iconSizeForText] + 4;
+    [tableView setRowHeight:(textHeight > iconHeight ? textHeight : iconHeight)];
+    [tableView reloadData];
+}
+
+- (void)viewOptionsChanged:(NSNotification *)note
+{
+    if ([[note object] isEqual:AFSidebarTextSizeKey]) [self applyTextSize];
+}
 
 - (void)placesChanged:(NSNotification *)note
 {
@@ -627,15 +653,17 @@ static NSColor *AFSidebarBackgroundColor(void)
     if (item->isHeader) {
         // 見出し: 小さい太字のグレー
         [iconCell setIcon:nil];
+        [iconCell setIconSize:16];
         [iconCell setShowsEject:NO];
         [iconCell setLeftInset:4.0];
-        [iconCell setFont:[NSFont boldSystemFontOfSize:11.0]];
+        [iconCell setFont:[NSFont boldSystemFontOfSize:AFSidebarTextSize() - 1]];
         [iconCell setTextColor:[NSColor colorWithCalibratedRed:0.44 green:0.49 blue:0.55 alpha:1.0]];
     } else {
         [iconCell setIcon:item->icon];
         [iconCell setShowsEject:item->ejectable];
         [iconCell setLeftInset:12.0];   // Snow Leopard のように見出しより一段下げる
-        [iconCell setFont:[NSFont systemFontOfSize:12.0]];
+        [iconCell setFont:[NSFont systemFontOfSize:AFSidebarTextSize()]];
+        [iconCell setIconSize:[self iconSizeForText]];
         [iconCell setTextColor:[NSColor blackColor]];
     }
 }

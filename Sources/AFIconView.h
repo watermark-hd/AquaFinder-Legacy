@@ -19,6 +19,7 @@
     NSUInteger clickedIndex;        // そのときクリックした項目
     BOOL dragStarted;
     CGFloat iconSize;               // アイコンの大きさ（ポイント）。スライダーで変える
+    CGFloat textSize;               // 名前の文字の大きさ（表示オプション）
 }
 
 - (void)setDelegate:(id)aDelegate;
@@ -28,6 +29,8 @@
 - (void)selectEntriesWithPaths:(NSSet *)paths;
 - (void)scrollSelectionToVisible;
 - (CGFloat)iconSize;
+- (void)setTextSize:(CGFloat)size;
+- (CGFloat)textSize;
 // 名前をその場で編集するときの入力欄の位置（名前の部分を、セルの幅いっぱいに広げたもの）
 - (NSRect)nameEditingRectForIndex:(NSUInteger)index;
 - (void)setIconSize:(CGFloat)size;

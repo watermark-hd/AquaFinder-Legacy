@@ -29,9 +29,9 @@ static NSArray *AFTypeIcons(NSString *typeKey, NSString *fileType)
     if (icons == nil) {
         NSImage *base = [[NSWorkspace sharedWorkspace] iconForFileType:fileType];
         NSImage *small = [[base copy] autorelease];
-        [small setSize:NSMakeSize(16, 16)];
+        AFSetImageSize(small, NSMakeSize(16, 16));
         NSImage *large = [[base copy] autorelease];
-        [large setSize:NSMakeSize(64, 64)];
+        AFSetImageSize(large, NSMakeSize(64, 64));
         icons = [NSArray arrayWithObjects:base, small, large, nil];
         [gTypeIcons setObject:icons forKey:typeKey];
     }
@@ -68,6 +68,7 @@ static BOOL AFIsThumbnailExtension(NSString *extension);
     [path release];
     [name release];
     [modificationDate release];
+    [creationDate release];
     [baseIcon release];
     [icon release];
     [largeIcon release];
@@ -93,6 +94,14 @@ static BOOL AFIsThumbnailExtension(NSString *extension);
 - (BOOL)isDirectory { return isDirectory; }
 - (unsigned long long)size { return size; }
 - (NSDate *)modificationDate { return modificationDate; }
+- (NSDate *)creationDate { return creationDate; }
+- (void)setCreationDate:(NSDate *)date
+{
+    if (date != creationDate) {
+        [creationDate release];
+        creationDate = [date retain];
+    }
+}
 
 // フォルダの形をした「パッケージ」（.app など、Finder では1つのファイルに見えるもの）の
 // 代表的な拡張子。NAS 上ではファイルに触らずに判定したいので、拡張子だけで決める。
@@ -204,7 +213,7 @@ static BOOL AFExtensionIsPackage(NSString *extension)
             sizedIcon = [[self typeIconOfSize:points] retain];
         } else {
             sizedIcon = [baseIcon copy];
-            [sizedIcon setSize:NSMakeSize(points, points)];
+            AFSetImageSize(sizedIcon, NSMakeSize(points, points));
         }
         sizedIconSize = points;
     }
@@ -221,7 +230,7 @@ static BOOL AFExtensionIsPackage(NSString *extension)
     NSImage *image = [sized objectForKey:key];
     if (image == nil) {
         image = [[base copy] autorelease];
-        [image setSize:NSMakeSize(points, points)];
+        AFSetImageSize(image, NSMakeSize(points, points));
         [sized setObject:image forKey:key];
     }
     return image;
@@ -232,7 +241,7 @@ static BOOL AFExtensionIsPackage(NSString *extension)
     [self baseIcon];
     if (icon == nil) {
         icon = [[self baseIcon] copy];
-        [icon setSize:NSMakeSize(16, 16)];
+        AFSetImageSize(icon, NSMakeSize(16, 16));
     }
     return icon;
 }
@@ -242,7 +251,7 @@ static BOOL AFExtensionIsPackage(NSString *extension)
     [self baseIcon];
     if (largeIcon == nil) {
         largeIcon = [[self baseIcon] copy];
-        [largeIcon setSize:NSMakeSize(64, 64)];
+        AFSetImageSize(largeIcon, NSMakeSize(64, 64));
     }
     return largeIcon;
 }
@@ -281,6 +290,15 @@ static BOOL AFExtensionIsPackage(NSString *extension)
 - (NSComparisonResult)compareByDate:(AFFileEntry *)other
 {
     NSComparisonResult result = [modificationDate compare:[other modificationDate]];
+    return result != NSOrderedSame ? result : [self compareByName:other];
+}
+
+// 作成日が分からないもの（NAS）は変更日で比べる
+- (NSComparisonResult)compareByCreationDate:(AFFileEntry *)other
+{
+    NSDate *mine = creationDate != nil ? creationDate : modificationDate;
+    NSDate *theirs = [other creationDate] != nil ? [other creationDate] : [other modificationDate];
+    NSComparisonResult result = [mine compare:theirs];
     return result != NSOrderedSame ? result : [self compareByName:other];
 }
 
@@ -338,6 +356,7 @@ NSArray *AFSortEntries(NSArray *entries, NSString *key, BOOL ascending)
 {
     SEL selector = @selector(compareByName:);
     if ([key isEqualToString:@"date"]) selector = @selector(compareByDate:);
+    else if ([key isEqualToString:@"created"]) selector = @selector(compareByCreationDate:);
     else if ([key isEqualToString:@"size"]) selector = @selector(compareBySize:);
     else if ([key isEqualToString:@"kind"]) selector = @selector(compareByKind:);
     else if ([key isEqualToString:@"label"]) selector = @selector(compareByLabel:);
@@ -636,11 +655,26 @@ static BOOL AFParentHasSpecialFolders(NSString *parent)
     return [parents containsObject:parent];
 }
 
+// 作成日と FinderInfo を1回の getattrlist で読む（返ってくる値は4バイト境界で詰まっている）
+#pragma pack(push, 4)
+struct AFCreationAndFinderInfoBuffer {
+    u_int32_t length;
+    struct timespec creationTime;
+    unsigned char finderInfo[32];
+};
+#pragma pack(pop)
+
 void AFReadFinderInfoForEntry(AFFileEntry *entry, BOOL isSymlink)
 {
     NSString *path = [entry path];
-    unsigned char info[32];
-    if (!AFReadFinderInfo([path fileSystemRepresentation], info)) return;
+    struct attrlist attrs;
+    memset(&attrs, 0, sizeof(attrs));
+    attrs.bitmapcount = ATTR_BIT_MAP_COUNT;
+    attrs.commonattr = ATTR_CMN_CRTIME | ATTR_CMN_FNDRINFO;
+    struct AFCreationAndFinderInfoBuffer buffer;
+    if (getattrlist([path fileSystemRepresentation], &attrs, &buffer, sizeof(buffer), FSOPT_NOFOLLOW) != 0) return;
+    [entry setCreationDate:[NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)buffer.creationTime.tv_sec]];
+    unsigned char *info = buffer.finderInfo;
     unsigned flags = ((unsigned)info[8] << 8) | info[9];
     [entry setLabelIndex:(int)((flags >> 1) & 7)];
 

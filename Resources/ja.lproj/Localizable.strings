@@ -156,3 +156,20 @@
 /* サイドバーの「場所」 */
 "Add to Sidebar" = "サイドバーに追加";
 "Remove from Sidebar" = "サイドバーから取り除く";
+
+/* 表示オプション */
+"Show View Options" = "表示オプションを表示";
+"Hide View Options" = "表示オプションを隠す";
+"Icon size: %d x %d" = "アイコンサイズ: %d × %d";
+"Text size:" = "テキストサイズ:";
+"%d pt" = "%d pt";
+"Icon size:" = "アイコンサイズ:";
+"Small icons" = "小さいアイコン";
+"Large icons" = "大きいアイコン";
+"Show icons" = "アイコンを表示";
+
+"Date Created" = "作成日";
+"Sidebar:" = "サイドバー:";
+"Small" = "小";
+"Medium" = "中";
+"Large" = "大";

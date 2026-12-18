@@ -3,6 +3,7 @@
 #import "AFInlineNameEditor.h"
 
 static AFInlineNameEditor *gCurrentEditor = nil;
+static CGFloat gFontSize = 12.0;
 
 @interface AFInlineNameEditor (Private)
 - (void)finish;
@@ -26,7 +27,8 @@ static AFInlineNameEditor *gCurrentEditor = nil;
     NSTextField *field = [[NSTextField alloc] initWithFrame:rect];
     editor->field = field;
     [field setStringValue:name];
-    [field setFont:[NSFont systemFontOfSize:12.0]];
+    [field setFont:[NSFont systemFontOfSize:gFontSize]];
+    gFontSize = 12.0;   // 次も指定がなければ 12pt
     [field setBordered:YES];
     [field setBezeled:NO];
     [field setEditable:YES];
@@ -49,6 +51,11 @@ static AFInlineNameEditor *gCurrentEditor = nil;
             [text setSelectedRange:NSMakeRange(0, [name length])];
         }
     }
+}
+
++ (void)setFontSize:(CGFloat)size
+{
+    gFontSize = size;
 }
 
 + (void)finishEditing

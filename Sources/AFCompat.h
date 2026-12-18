@@ -38,5 +38,36 @@ typedef float CGFloat;
 @end
 #endif
 
+// 10.6 以降（項目の位置を決めてメニューを出す）
+#if !defined(MAC_OS_X_VERSION_10_6) || MAC_OS_X_VERSION_MAX_ALLOWED < 1060
+@interface NSMenu (AFSnowLeopardPopUp)
+- (BOOL)popUpMenuPositioningItem:(NSMenuItem *)item atLocation:(NSPoint)location inView:(NSView *)view;
+@end
+#endif
+
+// 10.10 以降（タイトルバーを透明にする）
+#if !defined(MAC_OS_X_VERSION_10_10) || MAC_OS_X_VERSION_MAX_ALLOWED < 101000
+@interface NSWindow (AFYosemiteTitlebar)
+- (void)setTitlebarAppearsTransparent:(BOOL)flag;
+@end
+#endif
+
+// NSImage の大きさを変える。10.4 / 10.5 では setScalesWhenResized: を YES にしないと、
+// 中の画像が縮まずに、はみ出した部分が切り落とされる（10.6 以降は常に縮むので不要で、非推奨）
+static inline void AFSetImageSize(NSImage *image, NSSize size)
+{
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    if ([image respondsToSelector:@selector(setScalesWhenResized:)]) {
+        [image setScalesWhenResized:YES];
+    }
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+    [image setSize:size];
+}
+
 // 日本語のローカライズ文字列（Resources/ja.lproj/Localizable.strings）
 #define AFLocalized(key) NSLocalizedString((key), nil)

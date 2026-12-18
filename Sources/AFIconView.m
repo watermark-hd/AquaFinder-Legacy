@@ -3,11 +3,10 @@
 #import "AFIconView.h"
 #import "AFFileEntry.h"
 #import "AFDragDrop.h"
+#import "AFViewOptions.h"
 
 static const CGFloat kTopMargin = 8.0;
-static const CGFloat kMinCellWidth = 104.0;   // 名前が2行入る幅
-static const CGFloat kLabelArea = 40.0;       // アイコンの下の名前の分
-static const CGFloat kLabelFontSize = 12.0;
+static const CGFloat kMinCellWidth = 104.0;   // 12pt で名前が2行入る幅（文字の大きさに比例させる）
 
 // 角の丸い四角形（NSBezierPath の bezierPathWithRoundedRect は 10.5 からなので自前で作る）
 static NSBezierPath *AFRoundedRectPath(NSRect rect, CGFloat radius)
@@ -60,6 +59,7 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
         clickedIndex = NSNotFound;
         columns = 1;
         iconSize = 64;
+        textSize = 12;
         [self registerForDraggedTypes:[NSArray arrayWithObject:NSFilenamesPboardType]];
     }
     return self;
@@ -77,14 +77,41 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)isOpaque { return YES; }
 
+- (NSFont *)labelFont
+{
+    return [NSFont systemFontOfSize:textSize];
+}
+
+// アイコンの下の名前（2行）の分の高さ
+- (CGFloat)labelArea
+{
+    return AFLineHeightForFont([self labelFont]) * 2 + 10;   // アイコンの上下の余白 4+5 と下の余白
+}
+
 - (CGFloat)cellWidth
 {
-    return (iconSize + kLabelArea > kMinCellWidth) ? iconSize + kLabelArea : kMinCellWidth;
+    CGFloat minimum = floor(kMinCellWidth * textSize / 12.0);
+    CGFloat width = iconSize + [self labelArea];
+    return width > minimum ? width : minimum;
 }
 
 - (CGFloat)cellHeight
 {
-    return iconSize + kLabelArea;
+    return iconSize + [self labelArea];
+}
+
+- (void)setTextSize:(CGFloat)size
+{
+    if (size == textSize) return;
+    textSize = size;
+    [self recalculateLayout];
+    [self scrollSelectionToVisible];
+    [self setNeedsDisplay:YES];
+}
+
+- (CGFloat)textSize
+{
+    return textSize;
 }
 
 - (CGFloat)iconSize
@@ -107,8 +134,8 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
 {
     NSRect cell = [self cellRectAtIndex:index];
     NSRect iconRect = [self iconRectInCell:cell];
-    NSFont *font = [NSFont systemFontOfSize:kLabelFontSize];
-    CGFloat lineHeight = ceil([font ascender] - [font descender] + 1);
+    NSFont *font = [self labelFont];
+    CGFloat lineHeight = AFLineHeightForFont(font);
     return NSMakeRect(cell.origin.x + 2, NSMaxY(iconRect) + 3, cell.size.width - 4, lineHeight * 2 + 6);
 }
 
@@ -236,7 +263,7 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
     [paragraph setAlignment:NSCenterTextAlignment];
     // 単語やハイフンの区切りで改行する（1単語が長すぎるときだけ途中で切れる）
     [paragraph setLineBreakMode:NSLineBreakByWordWrapping];
-    NSFont *font = [NSFont systemFontOfSize:kLabelFontSize];
+    NSFont *font = [self labelFont];
     BOOL focused = ([[self window] firstResponder] == self) && [[self window] isKeyWindow];
 
     NSUInteger count = [entries count];
@@ -267,7 +294,7 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
             paragraph, NSParagraphStyleAttributeName, nil];
         NSString *name = [entry name];
         CGFloat maxTextWidth = [self cellWidth] - 8;
-        CGFloat lineHeight = ceil([font ascender] - [font descender] + 1);
+        CGFloat lineHeight = AFLineHeightForFont(font);
         CGFloat textWidth = ceil([name sizeWithAttributes:attrs].width) + 2;
         BOOL twoLines = textWidth > maxTextWidth;
         CGFloat labelWidth = twoLines ? maxTextWidth : textWidth;

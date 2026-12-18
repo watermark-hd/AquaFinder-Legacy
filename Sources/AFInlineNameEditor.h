@@ -23,6 +23,8 @@
        multiline:(BOOL)multiline target:(id)target action:(SEL)action context:(id)context;
 
 // 編集中なら確定して終える（表示を入れ替える前などに呼ぶ）
+// 次に始める編集の文字の大きさ（表示オプションのテキストサイズ）
++ (void)setFontSize:(CGFloat)size;
 + (void)finishEditing;
 + (BOOL)isEditing;
 

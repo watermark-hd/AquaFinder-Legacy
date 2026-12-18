@@ -352,7 +352,7 @@ static void AFAddSeparator(NSView *parent, CGFloat y)
                               onNetworkVolume:[[info objectForKey:@"network"] boolValue]];
     isFolder = [entry isFolder];
     NSImage *icon = [[[entry largeIcon] copy] autorelease];
-    [icon setSize:NSMakeSize(32, 32)];
+    AFSetImageSize(icon, NSMakeSize(32, 32));
     [iconView setImage:icon];
     [kindValue setStringValue:[entry kind]];
 

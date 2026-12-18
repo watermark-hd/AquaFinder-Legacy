@@ -15,11 +15,11 @@
 #import "AFPreviewPanel.h"
 #import "AFFolderWatcher.h"
 #import "AFInlineNameEditor.h"
+#import "AFViewOptions.h"
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
 static NSString * const kViewModeItemID = @"AFViewModeItem";
 static NSString * const kViewModeDefaultsKey = @"AFViewMode";
-static NSString * const kIconSizeDefaultsKey = @"AFIconSize";
 static NSString * const kSortKeyDefaultsKey = @"AFSortKey";
 static NSString * const kSortAscendingDefaultsKey = @"AFSortAscending";
 static const CGFloat kSidebarWidth = 170.0;
@@ -158,10 +158,57 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (void)applySort;
 - (void)updateSortIndicator;
 - (void)updateTitleForPath:(NSString *)path;
+- (void)applyViewOptions;
 - (void)quickLookSelectionChanged;
 - (void)showBuiltInPreview;
 - (NSString *)targetFolder;
 - (void)copyFinished:(NSDictionary *)result;
+@end
+
+// ---------------------------------------------------------------------------
+// タイトルを ⌘-クリックすると、上の階層のフォルダのメニューを出すウインドウ。
+// Tiger 標準のメニューは選ぶと純正 Finder で開いてしまい、NAS では出ないので自前で出す。
+
+@interface NSObject (AFTitlePathMenu)
+- (NSMenu *)titlePathMenu;
+@end
+
+@interface AFBrowserWindow : NSWindow
+@end
+
+@implementation AFBrowserWindow
+
+// タイトルの文字（と左のアイコン）が描かれているあたりか
+- (BOOL)isPointOnTitle:(NSPoint)point
+{
+    NSRect frame = [self frame];
+    if (point.y < NSHeight(frame) - 22.0 || point.y > NSHeight(frame)) return NO;
+    NSDictionary *attrs = [NSDictionary dictionaryWithObject:[NSFont titleBarFontOfSize:0]
+                                                      forKey:NSFontAttributeName];
+    CGFloat half = [[self title] sizeWithAttributes:attrs].width / 2.0 + 24.0;  // アイコンの分も
+    return fabs(point.x - NSWidth(frame) / 2.0) <= half;
+}
+
+- (void)sendEvent:(NSEvent *)event
+{
+    if ([event type] == NSLeftMouseDown && ([event modifierFlags] & NSCommandKeyMask)
+        && [self isPointOnTitle:[event locationInWindow]]) {
+        NSMenu *menu = [(id)[self delegate] titlePathMenu];
+        if (menu != nil) {
+            NSRect frame = [self frame];
+            if ([menu respondsToSelector:@selector(popUpMenuPositioningItem:atLocation:inView:)]) {
+                // 10.6 以降: 一番上の項目がタイトルの位置に重なるように出す
+                NSPoint location = NSMakePoint(NSMidX(frame) - 30.0, NSMaxY(frame) - 2.0);
+                [menu popUpMenuPositioningItem:[menu itemAtIndex:0] atLocation:location inView:nil];
+            } else {
+                [NSMenu popUpContextMenu:menu withEvent:event forView:[self contentView]];
+            }
+            return;
+        }
+    }
+    [super sendEvent:event];
+}
+
 @end
 
 @implementation AFBrowserWindowController
@@ -170,12 +217,19 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 {
     NSUInteger style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask
                      | NSResizableWindowMask | NSUnifiedTitleAndToolbarWindowMask;
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 760, 460)
+    NSWindow *window = [[AFBrowserWindow alloc] initWithContentRect:NSMakeRect(0, 0, 760, 460)
                                                    styleMask:style
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     [window setMinSize:NSMakeSize(480, 260)];
     [window setReleasedWhenClosed:NO];
+    // 10.10 以降はタイトルとツールバーの部分が白っぽいので、Snow Leopard に近いグレーにする
+    // （タイトルバーを透明にして、ウインドウの背景色を見せる。下のステータスバーも同じ色になる）。
+    // Tiger〜10.6 はもともと灰色のグラデーションなので何もしない
+    if ([window respondsToSelector:@selector(setTitlebarAppearsTransparent:)]) {
+        [window setTitlebarAppearsTransparent:YES];
+        [window setBackgroundColor:[NSColor colorWithCalibratedWhite:0.80 alpha:1.0]];
+    }
 
     self = [super initWithWindow:window];
     [window release];
@@ -195,7 +249,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         // 前回の並べ方（アイコン表示の整頓順序・リスト表示の列の見出し）
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         NSString *savedKey = [defaults stringForKey:kSortKeyDefaultsKey];
-        NSArray *keys = [NSArray arrayWithObjects:@"name", @"date", @"size", @"kind", @"label", nil];
+        NSArray *keys = [NSArray arrayWithObjects:@"name", @"date", @"created", @"size", @"kind", @"label", nil];
         sortKey = [([keys containsObject:savedKey] ? savedKey : @"name") copy];
         sortAscending = [defaults objectForKey:kSortAscendingDefaultsKey] != nil
             ? [defaults boolForKey:kSortAscendingDefaultsKey] : YES;
@@ -280,6 +334,10 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     [viewModeControl setLabel:AFLocalized(@"List") forSegment:AFViewModeList];
     [viewModeControl setLabel:AFLocalized(@"Column") forSegment:AFViewModeColumn];
     [viewModeControl sizeToFit];
+    // Tiger では sizeToFit の高さが足りず上が切れるので、戻る／進むと同じ高さにそろえる
+    NSRect modeFrame = [viewModeControl frame];
+    modeFrame.size.height = 25;
+    [viewModeControl setFrame:modeFrame];
     [viewModeControl setTarget:self];
     [viewModeControl setAction:@selector(viewModeClicked:)];
 
@@ -347,7 +405,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     // アイコンのサイズのスライダー（右下。アイコン表示のときだけ出す）
     iconSizeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(bounds.size.width - 130, 2, 100, 17)];
     [[iconSizeSlider cell] setControlSize:NSSmallControlSize];
-    [iconSizeSlider setMinValue:32];
+    [iconSizeSlider setMinValue:16];
     [iconSizeSlider setMaxValue:128];
     [iconSizeSlider setContinuous:YES];
     [iconSizeSlider setTarget:self];
@@ -385,6 +443,8 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 
     NSSize listSize = [listScroll contentSize];
     listView = [[AFListTableView alloc] initWithFrame:NSMakeRect(0, 0, listSize.width, listSize.height)];
+    // 純正 Finder のように、一覧のまわりに青いフォーカスの枠を出さない
+    [listView setFocusRingType:NSFocusRingTypeNone];
 
     NSArray *columns = [NSArray arrayWithObjects:
         [NSArray arrayWithObjects:@"name", AFLocalized(@"Name"), [NSNumber numberWithFloat:280], nil],
@@ -455,20 +515,69 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     iconView = [[AFIconView alloc] initWithFrame:NSMakeRect(0, 0, [iconScrollView contentSize].width,
                                                             [iconScrollView contentSize].height)];
     [iconView setAutoresizingMask:NSViewWidthSizable];
+    [iconView setFocusRingType:NSFocusRingTypeNone];
     [iconView setDelegate:self];
-    // 前回のアイコンのサイズ
-    NSNumber *savedSize = [[NSUserDefaults standardUserDefaults] objectForKey:kIconSizeDefaultsKey];
-    CGFloat iconSize = savedSize != nil ? [savedSize floatValue] : 64;
-    if (iconSize < 32 || iconSize > 128) iconSize = 64;
-    AFSetRequiredIconPoints((int)iconSize);
-    [iconView setIconSize:iconSize];
-    [iconSizeSlider setFloatValue:iconSize];
     [iconScrollView setDocumentView:iconView];
     [contentContainer addSubview:listScrollView];
     [splitView addSubview:contentContainer];
     [content addSubview:splitView];
 
     [[self window] setInitialFirstResponder:listView];
+
+    // 表示オプション（文字やアイコンの大きさ）。どのウインドウで変えても全部に反映する
+    [self applyViewOptions];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(viewOptionsChanged:)
+                                                 name:AFViewOptionsChangedNotification object:nil];
+}
+
+- (void)viewOptionsChanged:(NSNotification *)note
+{
+    [self applyViewOptions];
+}
+
+- (void)applyViewOptions
+{
+    // アイコン表示
+    CGFloat size = AFIconViewIconSize();
+    BOOL iconSizeChanged = (size != [iconView iconSize]);
+    [iconView setIconSize:size];
+    [iconView setTextSize:AFIconViewTextSize()];
+    [iconSizeSlider setFloatValue:size];
+    if (iconSizeChanged) {
+        // 64 を超えたら、本物のアイコンを細かく作り直す（足りているものは何もしない）
+        AFSetRequiredIconPoints((int)size);
+        if ([entries count] > 0) {
+            [iconRequest cancel];
+            [iconRequest release];
+            iconRequest = [AFLoadIconsInBackground(entries, self, @selector(iconsLoaded:)) retain];
+        }
+    }
+
+    // リスト表示
+    NSFont *font = [NSFont systemFontOfSize:AFListTextSize()];
+    CGFloat listIconSize = AFListIconSize();
+    NSEnumerator *e = [[listView tableColumns] objectEnumerator];
+    NSTableColumn *column;
+    while ((column = [e nextObject]) != nil) {
+        [[column dataCell] setFont:font];
+    }
+    [(AFIconTextCell *)[[listView tableColumnWithIdentifier:@"name"] dataCell] setIconSize:listIconSize];
+    CGFloat textHeight = AFLineHeightForFont(font) + 1;
+    [listView setRowHeight:(textHeight > listIconSize + 2 ? textHeight : listIconSize + 2)];
+    [listView setNeedsDisplay:YES];
+
+    // カラム表示
+    [columnView setTextSize:AFColumnTextSize() showsIcons:AFColumnShowsIcons()];
+}
+
+- (int)viewMode
+{
+    return viewMode;
+}
+
+- (IBAction)toggleViewOptions:(id)sender
+{
+    [[AFViewOptionsPanel sharedPanel] toggle];
 }
 
 // ウインドウの大きさを変えても、サイドバーの幅は変えずにリスト側だけ伸び縮みさせる
@@ -769,6 +878,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         if (columnView == nil) {
             columnView = [[AFColumnViewController alloc] initWithFrame:[contentContainer bounds]];
             [columnView setDelegate:self];
+            [columnView setTextSize:AFColumnTextSize() showsIcons:AFColumnShowsIcons()];
         }
         [[columnView view] setFrame:[contentContainer bounds]];
         [columnView setRootPath:currentPath];
@@ -799,19 +909,16 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     [iconSizeSlider setHidden:(mode != AFViewModeIcon)];
     [[self window] makeFirstResponder:responder];
     [self updateStatus];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AFViewModeDidChangeNotification object:self];
 }
 
 - (void)iconSizeChanged:(id)sender
 {
-    // 8 ポイント刻み
+    // 8 ポイント刻み。保存すると全ウインドウと表示オプションのパネルに反映される
     CGFloat size = floor([iconSizeSlider floatValue] / 8.0 + 0.5) * 8.0;
-    [iconView setIconSize:size];
-    [[NSUserDefaults standardUserDefaults] setObject:[NSNumber numberWithFloat:size] forKey:kIconSizeDefaultsKey];
-    // 64 を超えたら、本物のアイコンを細かく作り直す（足りているものは何もしない）
-    AFSetRequiredIconPoints((int)size);
-    [iconRequest cancel];
-    [iconRequest release];
-    iconRequest = [AFLoadIconsInBackground(entries, self, @selector(iconsLoaded:)) retain];
+    if (size < 16) size = 16;
+    if (size == AFIconViewIconSize()) return;
+    AFSetViewOption(AFIconSizeKey, [NSNumber numberWithFloat:size]);
 }
 
 - (void)viewModeClicked:(id)sender
@@ -857,6 +964,52 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     if (![currentPath isEqualToString:@"/"]) {
         [self showPath:[currentPath stringByDeletingLastPathComponent] pushHistory:YES];
     }
+}
+
+// タイトルの ⌘-クリックで出す、今のフォルダから上の階層の一覧（ボリュームの一番上まで）
+- (NSMenu *)titlePathMenu
+{
+    // カラム表示ではタイトルに出ている一番深いフォルダから
+    NSString *start = [self targetFolder];
+    if (start == nil) return nil;
+    NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSImage *folderIcon = [ws iconForFileType:NSFileTypeForHFSTypeCode('fldr')];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    NSString *path = start;
+    while (path != nil) {
+        NSArray *parts = [path pathComponents];
+        BOOL underVolumes = [parts count] >= 3 && [[parts objectAtIndex:1] isEqualToString:@"Volumes"];
+        BOOL isVolumeRoot = [path isEqualToString:@"/"] || (underVolumes && [parts count] == 3);
+        NSString *root = underVolumes
+            ? [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, 3)]] : @"/";
+        BOOL network = AFVolumeDisplayName(root) != nil;
+
+        NSString *title;
+        NSImage *icon;
+        if (network) {
+            // NAS はディスクに触らない
+            title = isVolumeRoot ? AFVolumeDisplayName(root) : [path lastPathComponent];
+            icon = isVolumeRoot ? [ws iconForFileType:NSFileTypeForHFSTypeCode('srvr')] : folderIcon;
+        } else {
+            title = [fm displayNameAtPath:path];
+            // 特別なアイコンを持ちうるのはボリュームと、ホーム周りなど浅い階層だけ
+            icon = (isVolumeRoot || [parts count] <= 4) ? [ws iconForFile:path] : folderIcon;
+        }
+        icon = [[icon copy] autorelease];
+        AFSetImageSize(icon, NSMakeSize(16, 16));
+
+        NSMenuItem *item = [menu addItemWithTitle:(title != nil ? title : path)
+                                           action:@selector(goToPlace:) keyEquivalent:@""];
+        [item setTarget:self];
+        [item setRepresentedObject:path];
+        [item setImage:icon];
+
+        if (isVolumeRoot) break;
+        path = [path stringByDeletingLastPathComponent];
+    }
+    return menu;
 }
 
 - (IBAction)goToPlace:(id)sender
@@ -976,6 +1129,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         NSUInteger index = [entries indexOfObjectIdenticalTo:entry];
         if (index != NSNotFound) {
             [iconView scrollSelectionToVisible];
+            [AFInlineNameEditor setFontSize:[iconView textSize]];
             [AFInlineNameEditor editName:fileName inView:iconView rect:[iconView nameEditingRectForIndex:index]
                                multiline:YES target:self action:@selector(renameSheetDidEnd:context:)
                                  context:[entry path]];
@@ -990,8 +1144,10 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
             [matrix scrollCellToVisibleAtRow:row column:0];
             NSRect cellFrame = [matrix cellFrameAtRow:row column:0];
             // アイコン（16px）の右から、右端の三角の手前まで
-            NSRect rect = NSMakeRect(NSMinX(cellFrame) + 22, NSMinY(cellFrame),
-                                     cellFrame.size.width - 22 - 14, cellFrame.size.height);
+            CGFloat left = AFColumnShowsIcons() ? 22 : 4;
+            NSRect rect = NSMakeRect(NSMinX(cellFrame) + left, NSMinY(cellFrame),
+                                     cellFrame.size.width - left - 14, cellFrame.size.height);
+            [AFInlineNameEditor setFontSize:AFColumnTextSize()];
             [AFInlineNameEditor editName:fileName inView:matrix rect:rect multiline:NO
                                   target:self action:@selector(renameSheetDidEnd:context:) context:[entry path]];
             return;
@@ -1247,6 +1403,11 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     if (action == @selector(goBack:)) return historyIndex > 0;
     if (action == @selector(goForward:)) return historyIndex < (int)[history count] - 1;
     if (action == @selector(goToEnclosingFolder:)) return ![currentPath isEqualToString:@"/"];
+    if (action == @selector(toggleViewOptions:)) {
+        [item setTitle:([[AFViewOptionsPanel sharedPanel] isVisible] ? AFLocalized(@"Hide View Options")
+                                                                      : AFLocalized(@"Show View Options"))];
+        return YES;
+    }
     if (action == @selector(eject:)) return [[self volumesToEject] count] > 0;
     if (action == @selector(addToSidebar:)) return [[self foldersToAddToSidebar] count] > 0;
     if (action == @selector(arrangeBy:)) {
@@ -1623,7 +1784,8 @@ NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
     [sortKey release];
     sortKey = [key copy];
     // 日付とサイズは新しい順・大きい順（Finder と同じ）
-    sortAscending = !([key isEqualToString:@"date"] || [key isEqualToString:@"size"]);
+    sortAscending = !([key isEqualToString:@"date"] || [key isEqualToString:@"created"]
+                      || [key isEqualToString:@"size"]);
     [self applySort];
 }
 
@@ -1673,7 +1835,8 @@ NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
 {
     if ([[column identifier] isEqualToString:@"name"]) {
         // アイコンは画面に出る行の分だけ、ここで初めて取得する
-        [(AFIconTextCell *)cell setIcon:[[entries objectAtIndex:row] icon]];
+        AFFileEntry *entry = [entries objectAtIndex:row];
+        [(AFIconTextCell *)cell setIcon:(AFListIconSize() > 16 ? [entry iconForSize:32] : [entry icon])];
     }
 }
 

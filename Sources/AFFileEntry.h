@@ -16,6 +16,7 @@
     BOOL isDirectory;
     unsigned long long size;
     NSDate *modificationDate;
+    NSDate *creationDate;   // 作成日（ローカルだけ。NAS では nil）
     BOOL onNetworkVolume;   // NAS 上なら、アイコンと種類をファイルに触らずに決める
     BOOL isPackage;
     BOOL packageChecked;
@@ -43,6 +44,8 @@
 - (BOOL)isDirectory;
 - (unsigned long long)size;
 - (NSDate *)modificationDate;
+- (NSDate *)creationDate;
+- (void)setCreationDate:(NSDate *)date;   // 読み込みスレッドから（表示される前に）
 - (int)labelIndex;
 - (void)setLabelIndex:(int)aLabel;
 - (void)setTypeIconIsExact:(BOOL)flag;   // 読み込みスレッドから（表示される前に）
@@ -65,6 +68,7 @@
 - (NSComparisonResult)compareByName:(AFFileEntry *)other;
 // 並べ替え（同じ値なら名前順）。サイズ順ではフォルダはファイルより前
 - (NSComparisonResult)compareByDate:(AFFileEntry *)other;
+- (NSComparisonResult)compareByCreationDate:(AFFileEntry *)other;
 - (NSComparisonResult)compareBySize:(AFFileEntry *)other;
 - (NSComparisonResult)compareByKind:(AFFileEntry *)other;
 - (NSComparisonResult)compareByLabel:(AFFileEntry *)other;   // メインスレッド専用（種類を問い合わせる）

@@ -2,7 +2,6 @@
 
 #import "AFIconTextCell.h"
 
-static const CGFloat kIconSize = 16.0;
 static const CGFloat kIconPadding = 3.0;
 
 @implementation AFIconTextCell
@@ -38,6 +37,11 @@ static const CGFloat kIconPadding = 3.0;
 - (void)setShowsEject:(BOOL)flag
 {
     showsEject = flag;
+}
+
+- (void)setIconSize:(CGFloat)size
+{
+    iconSize = size;
 }
 
 - (void)setLeftInset:(CGFloat)inset
@@ -87,6 +91,7 @@ static void AFDrawEjectGlyph(NSRect area, BOOL flipped, NSColor *color)
     }
     cellFrame.origin.x += leftInset;
     cellFrame.size.width -= leftInset;
+    CGFloat kIconSize = iconSize > 0 ? iconSize : 16.0;
     if (icon != nil) {
         NSRect iconRect = NSMakeRect(cellFrame.origin.x + kIconPadding,
                                      cellFrame.origin.y + floor((cellFrame.size.height - kIconSize) / 2.0),
