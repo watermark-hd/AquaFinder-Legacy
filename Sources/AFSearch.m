@@ -118,6 +118,7 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
 {
     [query release];
     [scopePath release];
+    [skipPaths release];
     [queue release];
     [queueLock release];
     [pending release];
@@ -279,8 +280,9 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
 - (void)spotlightDone
 {
     if (finished || cancelled) return;
-    // 外付けディスクなどで Spotlight の索引がなく、何も見つからなかったら、自前でたどり直す
-    if (resultCount == 0 && scopePath != nil && [scopePath hasPrefix:@"/Volumes/"] && !useCrawler) {
+    // Spotlight の索引がない（外付けのディスク、索引をオフにした古い Mac など）と何も見つからないので、
+    // 0 件なら自前でたどり直す。内容での検索はできないので、名前で探す
+    if (resultCount == 0 && !useCrawler) {
         useCrawler = YES;
         [self startCrawler];
         return;
@@ -293,7 +295,18 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
 
 - (void)startCrawler
 {
-    queue = [[NSMutableArray alloc] initWithObjects:scopePath, nil];
+    if (scopePath != nil) {
+        queue = [[NSMutableArray alloc] initWithObjects:scopePath, nil];
+    } else {
+        // 「このMac」: 起動ディスクの、人が作ったファイルがある所だけ（Finder の検索もシステムのファイルは出さない）。
+        // 自分のホームを先に探す（見つけてほしいものはたいていここにある）
+        NSString *home = NSHomeDirectory();
+        queue = [[NSMutableArray alloc] initWithObjects:home, @"/", nil];
+        skipPaths = [[NSSet alloc] initWithObjects:home,
+            [home stringByAppendingPathComponent:@"Library"],
+            @"/System", @"/Library", @"/Volumes", @"/private", @"/dev", @"/net", @"/home", @"/Network",
+            @"/cores", @"/bin", @"/sbin", @"/usr", @"/opt", @"/etc", @"/tmp", @"/var", @"/automount", nil];
+    }
     queueLock = [[NSConditionLock alloc] initWithCondition:1];
     // NAS は返事待ちが長いので多めに、ローカルはディスクが1つなので少なめに
     int count = network ? 6 : 2;
@@ -333,7 +346,8 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
             AFFileEntry *entry = AFSearchEntryForPath(path, network);
             if (entry != nil) [found addObject:entry];
         }
-        if (isDir && !isLink && !AFSkipFolderName(cname) && !AFSkipPackageName(name)) {
+        if (isDir && !isLink && !AFSkipFolderName(cname) && !AFSkipPackageName(name)
+            && ![skipPaths containsObject:path]) {
             [subfolders addObject:path];
         }
     }
