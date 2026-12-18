@@ -200,3 +200,17 @@
 "Searching... %lu items" = "検索中… %lu 項目";
 "%lu items found" = "%lu 項目";
 " (limit reached)" = "（上限に達しました）";
+"Last Modified:" = "最終変更日:";
+"Any" = "すべて";
+"Folders" = "フォルダ";
+"Images" = "イメージ";
+"Movies" = "ムービー";
+"Music" = "ミュージック";
+"PDF" = "PDF";
+"Text" = "テキスト";
+"Any Time" = "いつでも";
+"Today" = "今日";
+"Since Yesterday" = "昨日から";
+"Past Week" = "過去1週間";
+"Past Month" = "過去1か月";
+"This Year" = "今年";

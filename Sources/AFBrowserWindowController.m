@@ -183,6 +183,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (NSString *)targetFolder;
 - (void)copyFinished:(NSDictionary *)result;
 - (NSRect)mainViewFrame;
+- (void)updateSearchMinSize;
 @end
 
 // ---------------------------------------------------------------------------
@@ -339,6 +340,8 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     [scopeControl release];
     [searchKindControl release];
     [searchSpinner release];
+    [searchKindPopup release];
+    [searchDatePopup release];
     [searchFolder release];
     [super dealloc];
 }
@@ -651,6 +654,12 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
                                bounds.size.width - leftWidth - divider, bounds.size.height)];
 }
 
+// サイドバーの幅を変えたら、検索中のウインドウの最小の幅も合わせる
+- (void)splitViewDidResizeSubviews:(NSNotification *)note
+{
+    if (searching) [self updateSearchMinSize];
+}
+
 - (CGFloat)splitView:(NSSplitView *)sender constrainMinCoordinate:(CGFloat)proposed ofSubviewAt:(NSInteger)index
 {
     return 120.0;
@@ -658,7 +667,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 
 - (CGFloat)splitView:(NSSplitView *)sender constrainMaxCoordinate:(CGFloat)proposed ofSubviewAt:(NSInteger)index
 {
-    return 320.0;
+    return [self maxSidebarWidthForSplitWidth:NSWidth([sender frame]) divider:[sender dividerThickness]];
 }
 
 // ---------------------------------------------------------------------------
@@ -859,6 +868,11 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 
 // ローカルのフォルダは kqueue で監視しているので、変化があれば知らせが来る。
 // NAS は監視できない（他のMacでの変更は届かない）ので、ウインドウが前に来たら読み直す。
+- (void)windowDidResize:(NSNotification *)note
+{
+    [self checkToolbarOverflow];
+}
+
 - (void)windowDidBecomeMain:(NSNotification *)note
 {
     [self updateInspector];

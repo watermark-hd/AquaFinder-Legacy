@@ -69,6 +69,9 @@ enum {
     NSSegmentedControl *scopeControl;
     NSSegmentedControl *searchKindControl;
     NSProgressIndicator *searchSpinner;
+    NSPopUpButton *searchKindPopup;     // 帯の「種類」（tag が AFSearchKind...）
+    NSPopUpButton *searchDatePopup;     // 帯の「最終変更日」（tag が期間）
+    CGFloat scopeBarWidth;              // 帯の中身が切れずに収まる幅
     AFSearchOperation *searchOperation;
     BOOL searching;
     NSString *searchFolder;         // 検索を始めたときのフォルダ（「“フォルダ”」の範囲）
@@ -110,4 +113,7 @@ enum {
 - (void)endSearch;
 - (BOOL)isSearching;
 - (void)updateSearchStatus;
+- (void)checkToolbarOverflow;
+- (void)updateSearchMinSize;
+- (CGFloat)maxSidebarWidthForSplitWidth:(CGFloat)width divider:(CGFloat)divider;
 @end

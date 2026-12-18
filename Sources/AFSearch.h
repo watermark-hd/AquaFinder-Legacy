@@ -16,6 +16,19 @@
 #import "AFCompat.h"
 #import <CoreServices/CoreServices.h>
 
+// 種類での絞り込み（検索の帯の「種類」。ポップアップの tag と同じ番号）
+enum {
+    AFSearchKindAny = 0,
+    AFSearchKindApplication,
+    AFSearchKindDocument,       // フォルダとアプリケーション以外
+    AFSearchKindFolder,
+    AFSearchKindImage,
+    AFSearchKindMovie,
+    AFSearchKindMusic,
+    AFSearchKindPDF,
+    AFSearchKindText
+};
+
 @interface AFSearchOperation : NSObject
 {
     NSString *query;
@@ -30,6 +43,8 @@
     BOOL finished;
     BOOL limited;               // 見つかりすぎて途中でやめた
     unsigned long resultCount;
+    int kindFilter;             // AFSearchKind...
+    NSDate *modifiedSince;      // これより後に変更したものだけ（nil なら絞らない）
 
     // Spotlight
     MDQueryRef mdQuery;
@@ -50,6 +65,11 @@
 // 探し始める。folder が nil なら「このMac」。folderIsNetwork なら自前でたどる
 + (AFSearchOperation *)searchFor:(NSString *)text inFolder:(NSString *)folder
                         contents:(BOOL)contents folderIsNetwork:(BOOL)isNetwork
+                          target:(id)aTarget resultsSelector:(SEL)results finishedSelector:(SEL)done;
+// 種類と変更日で絞り込む版（kind は AFSearchKind...、since が nil なら日付で絞らない）
++ (AFSearchOperation *)searchFor:(NSString *)text inFolder:(NSString *)folder
+                        contents:(BOOL)contents folderIsNetwork:(BOOL)isNetwork
+                            kind:(int)kind modifiedSince:(NSDate *)since
                           target:(id)aTarget resultsSelector:(SEL)results finishedSelector:(SEL)done;
 
 - (void)cancel;

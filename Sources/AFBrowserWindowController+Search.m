@@ -25,6 +25,20 @@
 }
 @end
 
+// 下で定義する部品（gcc 4.0 は使う前に宣言が要る）
+static NSPopUpButton *AFMakeSearchPopup(NSArray *titles, NSRect frame, id target);
+static NSTextField *AFMakeSearchLabel(NSString *text, NSPoint origin, BOOL bold);
+
+static const NSInteger kKindLabelTag = 101;   // 帯の「種類:」「最終変更日:」の文字（layoutScopeBar で探す）
+static const NSInteger kDateLabelTag = 102;
+static const CGFloat kDefaultMinWidth = 480;  // 検索していないときのウインドウの最小の大きさ
+static const CGFloat kDefaultMinHeight = 260; // （initWithPath: と同じ値）
+
+// ツールバーのボタンが「≫」に隠れ始める幅（縮めていて初めて隠れたときに覚える。0 = まだ分からない）。
+// macOS 11 以降はタイトルとボタンが同じ行に並ぶので、細くすると隠れる。値は OS で変わるので決め打ちしない
+static CGFloat gToolbarMinWidth = 0;
+static BOOL gFixingToolbarOverflow = NO;
+
 @interface AFBrowserWindowController (SearchPrivate)
 - (void)setViewMode:(int)mode;
 - (void)updateTitleForPath:(NSString *)path;
@@ -33,6 +47,11 @@
 - (void)iconsLoaded:(AFIconLoadRequest *)request;
 - (NSRect)mainViewFrame;
 - (void)runSearch;
+- (void)updateSearchMinSize;
+@end
+
+@interface NSWindow (AFToolbarStyle)
+- (NSInteger)toolbarStyle;   // macOS 11 以降（あるかどうかを調べるだけ）
 @end
 
 @implementation AFBrowserWindowController (Search)
@@ -55,20 +74,15 @@
     [searchField setTarget:self];
     [searchField setAction:@selector(searchFieldChanged:)];
 
-    scopeBar = [[AFScopeBarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 27)];
+    // 2段: 上は「検索: このMac “フォルダ” ｜ 内容 ファイル名」、下は「種類 ▾ 最終変更日 ▾」。
+    // 1段だと、画面が狭く文字の大きい iBook ではウインドウの最小の幅が広くなりすぎた。並べるのは layoutScopeBar
+    scopeBar = [[AFScopeBarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 50)];
     [scopeBar setAutoresizingMask:(NSViewWidthSizable | NSViewMinYMargin)];
 
-    NSTextField *label = [[[NSTextField alloc] initWithFrame:NSMakeRect(8, 6, 44, 15)] autorelease];
-    [label setStringValue:AFLocalized(@"Search:")];
-    [label setEditable:NO];
-    [label setSelectable:NO];
-    [label setBordered:NO];
-    [label setDrawsBackground:NO];
-    [label setFont:[NSFont boldSystemFontOfSize:11]];
-    [label sizeToFit];
+    NSTextField *label = AFMakeSearchLabel(AFLocalized(@"Search:"), NSMakePoint(8, 29), YES);
     [scopeBar addSubview:label];
 
-    scopeControl = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(NSMaxX([label frame]) + 6, 3, 200, 20)];
+    scopeControl = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(NSMaxX([label frame]) + 6, 26, 200, 20)];
     [[scopeControl cell] setControlSize:NSSmallControlSize];
     [scopeControl setFont:[NSFont systemFontOfSize:11]];
     [scopeControl setSegmentCount:2];
@@ -78,7 +92,7 @@
     [scopeControl setAction:@selector(searchOptionsChanged:)];
     [scopeBar addSubview:scopeControl];
 
-    searchKindControl = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 3, 150, 20)];
+    searchKindControl = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 26, 150, 20)];
     [[searchKindControl cell] setControlSize:NSSmallControlSize];
     [searchKindControl setFont:[NSFont systemFontOfSize:11]];
     [searchKindControl setSegmentCount:2];
@@ -90,11 +104,25 @@
     [searchKindControl setAction:@selector(searchOptionsChanged:)];
     [scopeBar addSubview:searchKindControl];
 
-    searchSpinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(370, 6, 16, 16)];
+    NSTextField *kindLabel = AFMakeSearchLabel(AFLocalized(@"Kind:"), NSMakePoint(0, 6), NO);
+    [kindLabel setTag:kKindLabelTag];
+    [scopeBar addSubview:kindLabel];
+    searchKindPopup = AFMakeSearchPopup([NSArray arrayWithObjects:@"Any", @"Applications", @"Documents",
+                                         @"Folders", @"Images", @"Movies", @"Music", @"PDF", @"Text", nil],
+                                        NSMakeRect(0, 2, 120, 22), self);
+    [scopeBar addSubview:searchKindPopup];
+    NSTextField *dateLabel = AFMakeSearchLabel(AFLocalized(@"Last Modified:"), NSMakePoint(0, 6), NO);
+    [dateLabel setTag:kDateLabelTag];
+    [scopeBar addSubview:dateLabel];
+    searchDatePopup = AFMakeSearchPopup([NSArray arrayWithObjects:@"Any Time", @"Today", @"Since Yesterday",
+                                         @"Past Week", @"Past Month", @"This Year", nil],
+                                        NSMakeRect(0, 2, 120, 22), self);
+    [scopeBar addSubview:searchDatePopup];
+
+    searchSpinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 29, 16, 16)];
     [searchSpinner setStyle:NSProgressIndicatorSpinningStyle];
     [searchSpinner setControlSize:NSSmallControlSize];
     [searchSpinner setDisplayedWhenStopped:NO];
-    [searchSpinner setAutoresizingMask:NSViewMinXMargin];
     [scopeBar addSubview:searchSpinner];
 }
 
@@ -106,6 +134,58 @@
 
 // ---------------------------------------------------------------------------
 
+// 帯の小さなポップアップ（tag で値を持つ。representedObject は Tiger で使えないので）
+static NSPopUpButton *AFMakeSearchPopup(NSArray *titles, NSRect frame, id target)
+{
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:frame pullsDown:NO];
+    [[popup cell] setControlSize:NSSmallControlSize];
+    [popup setFont:[NSFont systemFontOfSize:11]];
+    NSUInteger i;
+    for (i = 0; i < [titles count]; i++) {
+        [popup addItemWithTitle:AFLocalized([titles objectAtIndex:i])];
+        [[popup lastItem] setTag:(NSInteger)i];
+    }
+    [popup sizeToFit];
+    [popup setTarget:target];
+    [popup setAction:@selector(searchOptionsChanged:)];
+    return popup;
+}
+
+static NSTextField *AFMakeSearchLabel(NSString *text, NSPoint origin, BOOL bold)
+{
+    NSTextField *label = [[[NSTextField alloc] initWithFrame:NSMakeRect(origin.x, origin.y, 60, 15)] autorelease];
+    [label setStringValue:text];
+    [label setEditable:NO];
+    [label setSelectable:NO];
+    [label setBordered:NO];
+    [label setDrawsBackground:NO];
+    [label setFont:(bold ? [NSFont boldSystemFontOfSize:11] : [NSFont systemFontOfSize:11])];
+    [label sizeToFit];
+    return label;
+}
+
+// 最終変更日のポップアップの tag から、いつより後か（0 は「いつでも」で nil）
+static NSDate *AFSearchSinceDate(NSInteger tag)
+{
+    if (tag <= 0) return nil;
+    NSCalendar *calendar = [NSCalendar currentCalendar];
+    NSDateComponents *today = [calendar components:(NSYearCalendarUnit | NSMonthCalendarUnit | NSDayCalendarUnit)
+                                          fromDate:[NSDate date]];
+    NSDateComponents *c = [[[NSDateComponents alloc] init] autorelease];
+    [c setYear:[today year]];
+    [c setMonth:[today month]];
+    [c setDay:[today day]];
+    switch (tag) {
+        case 1: break;                                  // 今日
+        case 2: [c setDay:[today day] - 1]; break;      // 昨日から
+        case 3: [c setDay:[today day] - 6]; break;      // 過去1週間
+        case 4: [c setMonth:[today month] - 1]; break;  // 過去1か月
+        case 5: [c setMonth:1]; [c setDay:1]; break;    // 今年
+        default: return nil;
+    }
+    return [calendar dateFromComponents:c];   // 日や月が 0 以下でも前の月・年に繰り下がる
+}
+
 // パスの文字列だけで、NAS 上かを決める（ディスクには触らない）
 static BOOL AFPathIsOnNetworkVolume(NSString *path)
 {
@@ -115,14 +195,92 @@ static BOOL AFPathIsOnNetworkVolume(NSString *path)
     return AFVolumeDisplayName(root) != nil;
 }
 
+// view の左端を x に置いて、右端（＋間隔）を返す
+static CGFloat AFPlaceAt(NSView *view, CGFloat x, CGFloat gap)
+{
+    NSRect frame = [view frame];
+    frame.origin.x = x;
+    [view setFrame:frame];
+    return NSMaxX(frame) + gap;
+}
+
 - (void)layoutScopeBar
 {
-    // 「このMac」「“フォルダ”」の右に「内容」「ファイル名」
+    // 上の段
     [scopeControl sizeToFit];
-    NSRect kind = [searchKindControl frame];
-    kind.origin.x = NSMaxX([scopeControl frame]) + 16;
-    [searchKindControl setFrame:kind];
+    CGFloat x = AFPlaceAt(scopeControl, NSMinX([scopeControl frame]), 14);
+    x = AFPlaceAt(searchKindControl, x, 8);
+    CGFloat top = AFPlaceAt(searchSpinner, x, 8);
+    // 下の段（「種類:」を「検索:」の左端にそろえる）
+    x = AFPlaceAt([scopeBar viewWithTag:kKindLabelTag], 8, 2);
+    x = AFPlaceAt(searchKindPopup, x, 10);
+    x = AFPlaceAt([scopeBar viewWithTag:kDateLabelTag], x, 2);
+    CGFloat bottom = AFPlaceAt(searchDatePopup, x, 8);
+    scopeBarWidth = (top > bottom) ? top : bottom;   // 長いほうの段が切れない幅
     [scopeBar setNeedsDisplay:YES];
+    [self updateSearchMinSize];
+}
+
+// 検索中は、帯の文字が切れる手前でウインドウの縮小を止める
+- (void)updateSearchMinSize
+{
+    NSWindow *window = [self window];
+    // [window minSize] を読んで設定し直すと、ツールバーの分だけ高さが増えていく
+    // （読むと枠込みの値が返る）。その結果ウインドウが縦に伸び続けたので、決まった値から作る
+    NSSize minSize = NSMakeSize(kDefaultMinWidth, kDefaultMinHeight);
+    if (gToolbarMinWidth > minSize.width) minSize.width = gToolbarMinWidth;
+    if (searching) {
+        CGFloat needed = NSMinX([contentContainer frame]) + scopeBarWidth;
+        if (needed > minSize.width) minSize.width = ceil(needed);
+    }
+    [window setMinSize:minSize];
+    // 今のウインドウがそれより狭ければ広げる
+    NSRect frame = [window frame];
+    if (NSWidth(frame) < minSize.width) {
+        frame.size.width = minSize.width;
+        [window setFrame:frame display:YES animate:NO];
+    }
+}
+
+// ウインドウの大きさが変わったとき（AFBrowserWindowController.m の windowDidResize: から）。
+// ツールバーのボタンが「≫」に隠れたら、隠れない幅まで戻して、それ以上縮められないようにする
+- (void)checkToolbarOverflow
+{
+    NSWindow *window = [self window];
+    NSToolbar *toolbar = [window toolbar];
+    if (gFixingToolbarOverflow || toolbar == nil || ![toolbar isVisible]) return;
+    // タイトルがツールバーの上の別の行にある OS（Tiger〜10.15）では起きないので何もしない
+    if (![window respondsToSelector:@selector(toolbarStyle)]) return;
+
+    // 別のウインドウで覚えた幅を、このウインドウにも
+    if (gToolbarMinWidth > 0 && [window minSize].width < gToolbarMinWidth) [self updateSearchMinSize];
+
+    NSUInteger all = [[toolbar items] count];
+    if ([[toolbar visibleItems] count] >= all) return;
+    gFixingToolbarOverflow = YES;
+    NSRect frame = [window frame];
+    NSRect original = frame;
+    int i;
+    for (i = 0; i < 80 && [[toolbar visibleItems] count] < all; i++) {
+        frame.size.width += 1;
+        [window setFrame:frame display:NO];
+    }
+    if ([[toolbar visibleItems] count] >= all) {
+        if (NSWidth(frame) > gToolbarMinWidth) gToolbarMinWidth = NSWidth(frame);
+        [self updateSearchMinSize];
+    } else {
+        [window setFrame:original display:NO];   // 幅のせいではなかった。元に戻す
+    }
+    [window display];
+    gFixingToolbarOverflow = NO;
+}
+
+// サイドバーの幅を広げられる限度（検索中は、右の帯が切れない所まで）
+- (CGFloat)maxSidebarWidthForSplitWidth:(CGFloat)width divider:(CGFloat)divider
+{
+    if (!searching) return 320.0;
+    CGFloat limit = width - divider - scopeBarWidth;
+    return limit < 320.0 ? limit : 320.0;
 }
 
 - (void)beginSearch
@@ -139,6 +297,12 @@ static BOOL AFPathIsOnNetworkVolume(NSString *path)
 
     NSString *folderName = AFVolumeDisplayName(searchFolder);
     if (folderName == nil) folderName = [[NSFileManager defaultManager] displayNameAtPath:searchFolder];
+    // 長い名前は縮める（帯の幅、つまりウインドウの最小の幅が広がりすぎないように）
+    if ([folderName length] > 18) {
+        unichar ellipsis = 0x2026;
+        folderName = [[folderName substringToIndex:17]
+                      stringByAppendingString:[NSString stringWithCharacters:&ellipsis length:1]];
+    }
     [scopeControl setLabel:[NSString stringWithFormat:AFLocalized(@"\"%@\""), folderName] forSegment:1];
     // NAS や外付けのディスクにいるときは、そのフォルダの中を探す（「このMac」には入らないので）
     [scopeControl setSelectedSegment:([searchFolder hasPrefix:@"/Volumes/"] ? 1 : 0)];
@@ -170,6 +334,7 @@ static BOOL AFPathIsOnNetworkVolume(NSString *path)
     [listScrollView setFrame:[contentContainer bounds]];
     [iconScrollView setFrame:[contentContainer bounds]];
     [viewModeControl setEnabled:YES forSegment:AFViewModeColumn];
+    [self updateSearchMinSize];
     [self updateTitleForPath:currentPath];
     [self setViewMode:viewModeBeforeSearch];   // ここで今のフォルダも読み直す
 }
@@ -219,6 +384,8 @@ static BOOL AFPathIsOnNetworkVolume(NSString *path)
     [[self window] setTitle:[NSString stringWithFormat:AFLocalized(@"Searching \"%@\""), text]];
 
     searchOperation = [[AFSearchOperation searchFor:text inFolder:scope contents:contents folderIsNetwork:network
+                                               kind:(int)[searchKindPopup selectedTag]
+                                      modifiedSince:AFSearchSinceDate([searchDatePopup selectedTag])
                                              target:self resultsSelector:@selector(searchFound:)
                                    finishedSelector:@selector(searchDone)] retain];
     if (![searchOperation isFinished]) [searchSpinner startAnimation:nil];

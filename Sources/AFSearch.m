@@ -61,6 +61,41 @@ static AFFileEntry *AFSearchEntryForPath(NSString *path, BOOL network)
     return entry;
 }
 
+// 種類の絞り込みに合うか（裏のスレッドから呼ぶ。拡張子から UTI を決めるだけで、ファイルには触らない）
+static BOOL AFEntryMatchesKind(AFFileEntry *entry, int kind)
+{
+    if (kind == AFSearchKindAny) return YES;
+    NSString *extension = [[[entry name] pathExtension] lowercaseString];
+    BOOL isApp = [extension isEqualToString:@"app"];
+    if ([entry isDirectory] && !isApp) {
+        // パッケージ（.rtfd など）はフォルダではなく書類として扱う
+        BOOL package = [extension length] > 0 && AFSkipPackageName([entry name]);
+        if (kind == AFSearchKindFolder) return !package;
+        if (!package) return NO;
+    }
+    if (kind == AFSearchKindFolder) return NO;
+    if (kind == AFSearchKindApplication) return isApp;
+    if (isApp) return NO;
+    if (kind == AFSearchKindDocument) return YES;
+    if ([extension length] == 0) return NO;
+
+    CFStringRef conformsTo = NULL;
+    switch (kind) {
+        case AFSearchKindImage: conformsTo = CFSTR("public.image"); break;
+        case AFSearchKindMovie: conformsTo = CFSTR("public.movie"); break;
+        case AFSearchKindMusic: conformsTo = CFSTR("public.audio"); break;
+        case AFSearchKindPDF:   conformsTo = CFSTR("com.adobe.pdf"); break;
+        case AFSearchKindText:  conformsTo = CFSTR("public.text"); break;
+        default: return YES;
+    }
+    CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension,
+                                                            (CFStringRef)extension, NULL);
+    if (uti == NULL) return NO;
+    BOOL result = UTTypeConformsTo(uti, conformsTo) ? YES : NO;
+    CFRelease(uti);
+    return result;
+}
+
 // Spotlight の検索式の中に入れるため、特別な文字の前に \ を付ける
 static NSString *AFEscapeQueryText(NSString *text)
 {
@@ -76,6 +111,7 @@ static NSString *AFEscapeQueryText(NSString *text)
 - (void)startCrawler;
 - (void)finish;
 - (void)collectSpotlightResults:(BOOL)done;
+- (BOOL)entryPassesFilter:(AFFileEntry *)entry;
 - (void)spotlightDone;
 @end
 
@@ -88,7 +124,19 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
                         contents:(BOOL)contents folderIsNetwork:(BOOL)isNetwork
                           target:(id)aTarget resultsSelector:(SEL)results finishedSelector:(SEL)done
 {
+    return [self searchFor:text inFolder:folder contents:contents folderIsNetwork:isNetwork
+                      kind:AFSearchKindAny modifiedSince:nil
+                    target:aTarget resultsSelector:results finishedSelector:done];
+}
+
++ (AFSearchOperation *)searchFor:(NSString *)text inFolder:(NSString *)folder
+                        contents:(BOOL)contents folderIsNetwork:(BOOL)isNetwork
+                            kind:(int)kind modifiedSince:(NSDate *)since
+                          target:(id)aTarget resultsSelector:(SEL)results finishedSelector:(SEL)done
+{
     AFSearchOperation *op = [[[AFSearchOperation alloc] init] autorelease];
+    op->kindFilter = kind;
+    op->modifiedSince = [since retain];
     op->query = [[text precomposedStringWithCanonicalMapping] copy];
     op->scopePath = [folder copy];
     op->searchContents = contents;
@@ -118,6 +166,7 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
 {
     [query release];
     [scopePath release];
+    [modifiedSince release];
     [skipPaths release];
     [queue release];
     [queueLock release];
@@ -151,6 +200,13 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
 
 // ---------------------------------------------------------------------------
 // 画面へ渡す（メインスレッド）
+
+// 種類と変更日の絞り込み（裏のスレッドから）
+- (BOOL)entryPassesFilter:(AFFileEntry *)entry
+{
+    if (modifiedSince != nil && [[entry modificationDate] compare:modifiedSince] == NSOrderedAscending) return NO;
+    return AFEntryMatchesKind(entry, kindFilter);
+}
 
 - (void)addResults:(NSArray *)found
 {
@@ -259,7 +315,7 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
     NSString *path;
     while ((path = [e nextObject]) != nil && !cancelled) {
         AFFileEntry *entry = AFSearchEntryForPath(path, NO);
-        if (entry != nil) [found addObject:entry];
+        if (entry != nil && [self entryPassesFilter:entry]) [found addObject:entry];
         if ([found count] >= 200) {
             [self addResults:found];
             [found removeAllObjects];
@@ -344,7 +400,7 @@ static void AFQueryNotified(CFNotificationCenterRef center, void *observer, CFSt
         // 大文字・小文字や、濁点の付け方（NFC/NFD）の違いは区別しない
         if ([name rangeOfString:query options:NSCaseInsensitiveSearch].location != NSNotFound) {
             AFFileEntry *entry = AFSearchEntryForPath(path, network);
-            if (entry != nil) [found addObject:entry];
+            if (entry != nil && [self entryPassesFilter:entry]) [found addObject:entry];
         }
         if (isDir && !isLink && !AFSkipFolderName(cname) && !AFSkipPackageName(name)
             && ![skipPaths containsObject:path]) {
