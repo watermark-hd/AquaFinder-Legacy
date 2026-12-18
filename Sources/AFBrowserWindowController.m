@@ -21,6 +21,7 @@
 
 static NSString * const kNavigationItemID = @"AFNavigationItem";
 static NSString * const kViewModeItemID = @"AFViewModeItem";
+static NSString * const kSearchItemID = @"AFSearchItem";
 static NSString * const kViewModeDefaultsKey = @"AFViewMode";
 static NSString * const kSortKeyDefaultsKey = @"AFSortKey";
 static NSString * const kSortAscendingDefaultsKey = @"AFSortAscending";
@@ -181,6 +182,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (void)showBuiltInPreview;
 - (NSString *)targetFolder;
 - (void)copyFinished:(NSDictionary *)result;
+- (NSRect)mainViewFrame;
 @end
 
 // ---------------------------------------------------------------------------
@@ -330,6 +332,14 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     [iconView release];
     [columnView setDelegate:nil];
     [columnView release];
+    [searchOperation cancel];
+    [searchOperation release];
+    [searchField release];
+    [scopeBar release];
+    [scopeControl release];
+    [searchKindControl release];
+    [searchSpinner release];
+    [searchFolder release];
     [super dealloc];
 }
 
@@ -369,6 +379,8 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     [viewModeControl setTarget:self];
     [viewModeControl setAction:@selector(viewModeClicked:)];
 
+    [self buildSearchUI];   // 右端の検索欄（AFBrowserWindowController+Search.m）
+
     NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"AFBrowserToolbar"];
     [toolbar setDelegate:(id)self];
     [toolbar setAllowsUserCustomization:NO];
@@ -398,13 +410,21 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         [item setMaxSize:size];
         return item;
     }
+    if ([identifier isEqualToString:kSearchItemID]) {
+        NSToolbarItem *item = [[[NSToolbarItem alloc] initWithItemIdentifier:identifier] autorelease];
+        [item setLabel:AFLocalized(@"Search")];
+        [item setView:searchField];
+        [item setMinSize:NSMakeSize(120, NSHeight([searchField frame]))];
+        [item setMaxSize:NSMakeSize(200, NSHeight([searchField frame]))];
+        return item;
+    }
     return nil;
 }
 
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar
 {
     return [NSArray arrayWithObjects:kNavigationItemID, NSToolbarFlexibleSpaceItemIdentifier,
-                                     kViewModeItemID, nil];
+                                     kViewModeItemID, kSearchItemID, nil];
 }
 
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar
@@ -649,6 +669,8 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     if (path == nil) return;
     [AFInlineNameEditor finishEditing];
     path = [path stringByStandardizingPath];
+    // 検索結果からフォルダを開いたとき・サイドバーで移ったときは、検索を終えて元の表示に戻す
+    if (searching) [self endSearch];
 
     if (push) {
         BOOL sameAsCurrent = historyIndex >= 0 && [[history objectAtIndex:historyIndex] isEqualToString:path];
@@ -728,6 +750,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         return; // ウインドウが閉じられたか、もっと新しい読み込みがある
     }
     loading = NO;
+    if (searching) return;   // 検索中は、一覧に検索結果を出している
 
     // 読み直しでも、選んでいた項目の選択は残す
     NSMutableSet *selectedPaths = [NSMutableSet set];
@@ -805,6 +828,10 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 
 - (void)updateStatus
 {
+    if (searching) {
+        [self updateSearchStatus];
+        return;
+    }
     if (loading) {
         [statusField setStringValue:AFLocalized(@"Loading...")];
         return;
@@ -835,7 +862,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (void)windowDidBecomeMain:(NSNotification *)note
 {
     [self updateInspector];
-    if (currentIsNetwork && currentPath != nil && !loading && viewMode != AFViewModeColumn) {
+    if (currentIsNetwork && currentPath != nil && !loading && !searching && viewMode != AFViewModeColumn) {
         [self reloadCurrentFolder];
     }
 }
@@ -854,6 +881,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     [watchedPath release];
     watchedPath = nil;
     [iconRequest cancel];
+    [searchOperation cancel];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:AFFolderContentsChangedNotification object:nil];
     if ([[AFPreviewController sharedController] owner] == self) {
         [[AFPreviewController sharedController] close];
@@ -880,11 +908,26 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 // ---------------------------------------------------------------------------
 // 表示モード
 
+// 一覧（リスト・アイコン）を置く場所。検索中は上の帯の分を空ける
+- (NSRect)mainViewFrame
+{
+    NSRect frame = [contentContainer bounds];
+    if (searching && [scopeBar superview] == contentContainer) {
+        frame.size.height -= NSHeight([scopeBar frame]);
+    }
+    return frame;
+}
+
 - (void)setViewMode:(int)mode
 {
     [AFInlineNameEditor finishEditing];
     if (mode != AFViewModeIcon && mode != AFViewModeList && mode != AFViewModeColumn) {
         mode = AFViewModeList;
+    }
+    // 検索結果はカラム表示では出せない（Snow Leopard と同じ）
+    if (searching && mode == AFViewModeColumn) {
+        [viewModeControl setSelectedSegment:viewMode];
+        return;
     }
     // カラム表示から切り替えるときは、カラムで開いていた一番右のフォルダを表示する
     // （そうしないと、カラム表示を始めたときのフォルダに戻ってしまう）
@@ -914,15 +957,15 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
         newView = [columnView view];
         responder = newView;
     } else if (mode == AFViewModeIcon) {
-        [iconScrollView setFrame:[contentContainer bounds]];
+        [iconScrollView setFrame:[self mainViewFrame]];
         newView = iconScrollView;
         responder = iconView;
-        if (!navigated) [self reloadCurrentFolder];
+        if (!navigated && !searching) [self reloadCurrentFolder];
     } else {
-        [listScrollView setFrame:[contentContainer bounds]];
+        [listScrollView setFrame:[self mainViewFrame]];
         newView = listScrollView;
         responder = listView;
-        if (!navigated) [self reloadCurrentFolder];
+        if (!navigated && !searching) [self reloadCurrentFolder];
     }
 
     // 入れ物の中身を入れ替える
@@ -930,7 +973,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     NSEnumerator *e = [old objectEnumerator];
     NSView *view;
     while ((view = [e nextObject]) != nil) {
-        if (view != newView) [view removeFromSuperview];
+        if (view != newView && view != scopeBar) [view removeFromSuperview];
     }
     if ([newView superview] != contentContainer) {
         [contentContainer addSubview:newView];
@@ -1099,7 +1142,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (void)folderContentsChanged:(NSNotification *)note
 {
     NSString *folder = [[note object] stringByStandardizingPath];
-    if (windowClosed || folder == nil) return;
+    if (windowClosed || folder == nil || searching) return;
     if (viewMode == AFViewModeColumn) {
         [pendingSelectPath release];   // カラム表示では使わない
         pendingSelectPath = nil;
@@ -1558,7 +1601,7 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
     }
     if (action == @selector(selectViewMode:)) {
         [item setState:([item tag] == viewMode ? NSOnState : NSOffState)];
-        return YES;
+        return !(searching && [item tag] == AFViewModeColumn);
     }
     return YES;
 }
@@ -1936,11 +1979,13 @@ static NSTimer *AFScheduleTimer(NSTimeInterval interval, id target, SEL selector
 - (void)iconViewSelectionDidChange:(id)view
 {
     [self quickLookSelectionChanged];
+    if (searching) [self updateSearchStatus];   // 選んだ項目の場所を出す
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *)note
 {
     [self quickLookSelectionChanged];
+    if (searching) [self updateSearchStatus];
 }
 
 // QLPreviewPanelController（10.6 以降。パネルがレスポンダチェーンから呼ぶ）

@@ -188,3 +188,15 @@
 "Quick Look %@" = "%@をクイックルック";
 "Copy %@" = "%@をコピー";
 "Paste Item" = "項目をペースト";
+
+/* 検索 */
+"Search" = "検索";
+"Search:" = "検索:";
+"Find" = "検索";
+"This Mac" = "このMac";
+"Contents" = "内容";
+"File Name" = "ファイル名";
+"Searching \"%@\"" = "検索中: “%@”";
+"Searching... %lu items" = "検索中… %lu 項目";
+"%lu items found" = "%lu 項目";
+" (limit reached)" = "（上限に達しました）";

@@ -7,6 +7,7 @@
 @class AFColumnViewController;
 @class AFIconView;
 @class AFIconLoadRequest;
+@class AFSearchOperation;
 
 // 表示モード（ツールバーのボタンの並びと、表示メニューの ⌘1〜⌘3 の順）
 enum {
@@ -61,6 +62,18 @@ enum {
     NSString *springOrigin;         // 開く前に表示していたフォルダ（ドラッグが終わったら戻る）
     NSString *springOriginRoot;     // カラム表示の一番左の列
     NSTimer *springWatchTimer;      // マウスのボタンが離されたかを見る
+
+    // 検索（⌘F）。AFBrowserWindowController+Search.m
+    NSSearchField *searchField;     // ツールバーの右
+    NSView *scopeBar;               // 検索中だけ一覧の上に出す（「検索: このMac “フォルダ”」）
+    NSSegmentedControl *scopeControl;
+    NSSegmentedControl *searchKindControl;
+    NSProgressIndicator *searchSpinner;
+    AFSearchOperation *searchOperation;
+    BOOL searching;
+    NSString *searchFolder;         // 検索を始めたときのフォルダ（「“フォルダ”」の範囲）
+    BOOL searchFolderIsNetwork;
+    int viewModeBeforeSearch;
 }
 
 - (id)initWithPath:(NSString *)path;
@@ -87,4 +100,14 @@ enum {
 - (IBAction)copy:(id)sender;
 - (IBAction)paste:(id)sender;     // メニュー項目の tag が表示モード
 
+@end
+
+// 検索（AFBrowserWindowController+Search.m）
+@interface AFBrowserWindowController (Search)
+- (IBAction)find:(id)sender;
+- (NSSearchField *)searchField;
+- (void)buildSearchUI;
+- (void)endSearch;
+- (BOOL)isSearching;
+- (void)updateSearchStatus;
 @end
