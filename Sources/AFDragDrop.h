@@ -17,6 +17,9 @@
 - (BOOL)performDrop:(id <NSDraggingInfo>)info toFolder:(NSString *)folder;
 // アイコン表示の選択が変わった（Quick Look の表示を追いかける用）
 - (void)iconViewSelectionDidChange:(id)iconView;
+// スプリングローディング: ドラッグ中にフォルダの上にいる（nil ならフォルダの上ではない）。
+// しばらくそのままなら、そのフォルダをこのウインドウで開く
+- (void)springLoadHover:(NSString *)folder;
 @end
 
 // ドラッグされているファイルのパス（ファイル以外なら空の配列）

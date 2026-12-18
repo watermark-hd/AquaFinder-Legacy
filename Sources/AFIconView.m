@@ -480,10 +480,12 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
             if (op != NSDragOperationNone) {
                 *outIndex = index;
                 *operation = op;
+                [delegate springLoadHover:[entry path]];
                 return [entry path];
             }
         }
     }
+    [delegate springLoadHover:nil];
     // フォルダの上でなければ、今のフォルダに落とす
     *operation = [delegate dragOperationForDrop:info toFolder:nil];
     return nil;
@@ -508,6 +510,7 @@ static void AFDrawIcon(NSImage *image, NSRect rect, BOOL flippedContext, CGFloat
 
 - (void)draggingExited:(id <NSDraggingInfo>)info
 {
+    [delegate springLoadHover:nil];
     dropIndex = NSNotFound;
     [self setNeedsDisplay:YES];
 }

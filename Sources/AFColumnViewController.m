@@ -171,10 +171,12 @@
             if (op != NSDragOperationNone) {
                 *outRow = row;
                 *operation = op;
+                [handler springLoadHover:[entry path]];
                 return [entry path];
             }
         }
     }
+    [handler springLoadHover:nil];
     NSString *folder = [controller folderPathForMatrix:self];
     if (folder == nil) return nil;
     *operation = [handler dragOperationForDrop:info toFolder:folder];
@@ -204,6 +206,7 @@
 
 - (void)draggingExited:(id <NSDraggingInfo>)info
 {
+    [[[self controller] delegate] springLoadHover:nil];
     [self setDropRow:-1];
 }
 
@@ -358,6 +361,44 @@ static NSBezierPath *AFColumnLabelPath(NSRect rect)
     [rootPath release];
     rootPath = [path copy];
     [browser loadColumnZero];
+    [delegate columnViewDidChange:self];
+}
+
+- (void)revealFolder:(NSString *)path
+{
+    if (rootPath == nil || path == nil) return;
+    NSString *prefix = [rootPath isEqualToString:@"/"] ? @"/" : [rootPath stringByAppendingString:@"/"];
+    if (![path isEqualToString:rootPath] && ![path hasPrefix:prefix]) {
+        [self setRootPath:path];
+        return;
+    }
+    // 一番左の列から順に、読み込み済みの列の中で該当する行を選んでいく
+    NSArray *components = [[path substringFromIndex:[rootPath length]] pathComponents];
+    NSString *current = rootPath;
+    NSInteger column = 0;
+    NSEnumerator *e = [components objectEnumerator];
+    NSString *component;
+    while ((component = [e nextObject]) != nil) {
+        if ([component isEqualToString:@"/"]) continue;
+        NSString *next = [current stringByAppendingPathComponent:component];
+        NSArray *list = [listings objectForKey:current];
+        NSUInteger count = [list count], i;
+        NSUInteger found = NSNotFound;
+        for (i = 0; i < count; i++) {
+            if ([[[list objectAtIndex:i] path] isEqualToString:next]) { found = i; break; }
+        }
+        if (found == NSNotFound) break;
+        [browser selectRow:(NSInteger)found inColumn:column];
+        current = next;
+        column++;
+    }
+    if (column == 0 && ![path isEqualToString:rootPath]) {
+        [self setRootPath:path];   // 読み込みが間に合っていなければ、そこを一番左に
+        return;
+    }
+    // それより右の列は閉じる（もっと深いところから戻ってきたとき）
+    if (column == 0) [[browser matrixInColumn:0] deselectAllCells];
+    if ([browser lastColumn] > column) [browser setLastColumn:column];
     [delegate columnViewDidChange:self];
 }
 

@@ -52,7 +52,15 @@ enum {
     NSString *watchedPath;          // 変化を監視しているフォルダ（kqueue）
     NSString *displayedPath;        // 今の中身がどのフォルダのものか（読み直しでスクロールを保つ）
     BOOL currentIsNetwork;
-    NSSlider *iconSizeSlider;       // ステータスバーの右（アイコン表示のときだけ出す）          // 今のフォルダが NAS か（監視できないので、前に来たら読み直す）         // Quick Look に見せている項目（10.6 以降）
+    NSSlider *iconSizeSlider;       // ステータスバーの右（アイコン表示のときだけ出す）
+
+    // スプリングローディング（ドラッグ中にフォルダの上で待つと開く）
+    NSString *springTarget;         // 今上にいるフォルダ
+    NSTimeInterval springHoverStart;
+    NSTimer *springTimer;
+    NSString *springOrigin;         // 開く前に表示していたフォルダ（ドラッグが終わったら戻る）
+    NSString *springOriginRoot;     // カラム表示の一番左の列
+    NSTimer *springWatchTimer;      // マウスのボタンが離されたかを見る
 }
 
 - (id)initWithPath:(NSString *)path;

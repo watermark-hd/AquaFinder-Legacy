@@ -54,6 +54,10 @@
 - (NSUInteger)deepestFolderItemCount;
 - (unsigned long long)deepestFolderFreeBytes;
 
+// path のフォルダを選んで、その中身の列を開く（スプリングローディング用）。
+// 今の一番左の列より上なら、そこを一番左にする
+- (void)revealFolder:(NSString *)path;
+
 // そのフォルダだけ読み直す（ファイル操作のあと）
 - (void)refreshFolder:(NSString *)path;
 

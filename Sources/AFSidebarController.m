@@ -757,6 +757,13 @@ static NSColor *AFSidebarBackgroundColor(void)
                  proposedRow:(NSInteger)row proposedDropOperation:(NSTableViewDropOperation)operation
 {
     BOOL reorder = [[[info draggingPasteboard] types] containsObject:AFSidebarRowPboardType];
+    // スプリングローディング: ボリュームや場所の行の上でしばらく待つと、そこを開く
+    if (!reorder && operation == NSTableViewDropOn && row >= 0 && row < (NSInteger)[items count]
+        && !((AFSidebarItem *)[items objectAtIndex:row])->isHeader) {
+        [delegate springLoadHover:((AFSidebarItem *)[items objectAtIndex:row])->path];
+    } else {
+        [delegate springLoadHover:nil];
+    }
     if (reorder && operation == NSTableViewDropOn && [self isPlaceRow:row]) {
         [aTableView setDropRow:row dropOperation:NSTableViewDropAbove];
         operation = NSTableViewDropAbove;

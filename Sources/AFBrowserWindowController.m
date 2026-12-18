@@ -159,6 +159,8 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 - (void)updateSortIndicator;
 - (void)updateTitleForPath:(NSString *)path;
 - (void)applyViewOptions;
+- (void)springOpen;
+- (void)springRestore;
 - (void)quickLookSelectionChanged;
 - (void)showBuiltInPreview;
 - (NSString *)targetFolder;
@@ -273,6 +275,14 @@ static NSBezierPath *AFRowLabelPath(NSRect rect)
 
 - (void)dealloc
 {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(springRestore) object:nil];
+    [springTimer invalidate];
+    [springTimer release];
+    [springWatchTimer invalidate];
+    [springWatchTimer release];
+    [springTarget release];
+    [springOrigin release];
+    [springOriginRoot release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
     [pendingSelectPath release];
@@ -1525,6 +1535,125 @@ NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
     return YES;
 }
 
+// ---------------------------------------------------------------------------
+// スプリングローディング（Snow Leopard と同じ）
+// ドラッグしたままフォルダの上でしばらく待つと、そのフォルダをこのウインドウで開く。
+// ボタンを離したら（落としても、やめても）、元のフォルダに戻る。
+
+static BOOL AFSpringLoadingEnabled(void)
+{
+    id value = [[NSUserDefaults standardUserDefaults] objectForKey:@"com.apple.springing.enabled"];
+    return value == nil ? YES : [value boolValue];
+}
+
+// 待つ時間（システム環境設定の値があればそれ）
+static NSTimeInterval AFSpringLoadingDelay(void)
+{
+    id value = [[NSUserDefaults standardUserDefaults] objectForKey:@"com.apple.springing.delay"];
+    NSTimeInterval delay = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : 0.5;
+    return (delay > 0.05 && delay < 5.0) ? delay : 0.5;
+}
+
+// ドラッグ中も動くよう、いろいろなランループのモードに入れる
+static NSTimer *AFScheduleTimer(NSTimeInterval interval, id target, SEL selector, BOOL repeats)
+{
+    NSTimer *timer = [NSTimer timerWithTimeInterval:interval target:target selector:selector
+                                           userInfo:nil repeats:repeats];
+    NSRunLoop *loop = [NSRunLoop currentRunLoop];
+    [loop addTimer:timer forMode:NSDefaultRunLoopMode];
+    [loop addTimer:timer forMode:NSEventTrackingRunLoopMode];
+    [loop addTimer:timer forMode:NSModalPanelRunLoopMode];
+    return [timer retain];
+}
+
+- (void)cancelSpringTimer
+{
+    [springTimer invalidate];
+    [springTimer release];
+    springTimer = nil;
+}
+
+- (void)springLoadHover:(NSString *)folder
+{
+    if (!AFSpringLoadingEnabled() || windowClosed) return;
+    if (folder == nil) {
+        [self cancelSpringTimer];
+        [springTarget release];
+        springTarget = nil;
+        return;
+    }
+    folder = [folder stringByStandardizingPath];
+    if (springTarget != nil && [folder isEqualToString:springTarget]) {
+        // タイマーがドラッグ中に動かない OS に備えて、ここでも時間を見る
+        if ([NSDate timeIntervalSinceReferenceDate] - springHoverStart >= AFSpringLoadingDelay()) {
+            [self springOpen];
+        }
+        return;
+    }
+    [springTarget release];
+    springTarget = [folder copy];
+    springHoverStart = [NSDate timeIntervalSinceReferenceDate];
+    [self cancelSpringTimer];
+    springTimer = AFScheduleTimer(AFSpringLoadingDelay(), self, @selector(springTimerFired:), NO);
+}
+
+- (void)springTimerFired:(NSTimer *)timer
+{
+    // ウインドウの外へ出ていたら開かない
+    if (!NSPointInRect([NSEvent mouseLocation], [[self window] frame])) {
+        [self springLoadHover:nil];
+        return;
+    }
+    [self springOpen];
+}
+
+- (void)springOpen
+{
+    NSString *folder = [[springTarget retain] autorelease];
+    [self cancelSpringTimer];
+    [springTarget release];
+    springTarget = nil;
+    if (folder == nil) return;
+
+    if (springOrigin == nil) {
+        // 最初に開いたときだけ、戻り先を覚えて、ボタンが離されるのを見張る
+        springOrigin = [[self targetFolder] copy];
+        springOriginRoot = [currentPath copy];
+        springWatchTimer = AFScheduleTimer(0.15, self, @selector(springWatch:), YES);
+    }
+    if (viewMode == AFViewModeColumn) {
+        [columnView revealFolder:folder];
+    } else {
+        [self showPath:folder pushHistory:NO];
+    }
+}
+
+- (void)springWatch:(NSTimer *)timer
+{
+    if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft)) return;
+    [springWatchTimer invalidate];
+    [springWatchTimer release];
+    springWatchTimer = nil;
+    [self springLoadHover:nil];
+    // 落とした場合のコピー／移動が始まってから戻る
+    [self performSelector:@selector(springRestore) withObject:nil afterDelay:0.4];
+}
+
+- (void)springRestore
+{
+    NSString *origin = [springOrigin autorelease];
+    NSString *root = [springOriginRoot autorelease];
+    springOrigin = nil;
+    springOriginRoot = nil;
+    if (origin == nil || windowClosed) return;
+    if (viewMode == AFViewModeColumn) {
+        if (root != nil) [columnView setRootPath:root];
+        [columnView revealFolder:origin];
+    } else {
+        [self showPath:origin pushHistory:NO];
+    }
+}
+
 // リスト表示: ドロップ先。フォルダの行の上ならそのフォルダ、それ以外は今のフォルダ
 - (NSDragOperation)tableView:(NSTableView *)tableView validateDrop:(id <NSDraggingInfo>)info
                  proposedRow:(NSInteger)row proposedDropOperation:(NSTableViewDropOperation)operation
@@ -1533,9 +1662,13 @@ NSArray *AFPathsFromDraggingInfo(id <NSDraggingInfo> info)
         AFFileEntry *entry = [entries objectAtIndex:row];
         if ([entry isFolder]) {
             NSDragOperation op = [self dragOperationForDrop:info toFolder:[entry path]];
-            if (op != NSDragOperationNone) return op;
+            if (op != NSDragOperationNone) {
+                [self springLoadHover:[entry path]];
+                return op;
+            }
         }
     }
+    [self springLoadHover:nil];
     // 表全体を落とし先にする（行の強調ではなく、表のまわりが強調される）
     [tableView setDropRow:-1 dropOperation:NSTableViewDropOn];
     return [self dragOperationForDrop:info toFolder:nil];
